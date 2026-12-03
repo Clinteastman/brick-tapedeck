@@ -1,0 +1,14 @@
+Tape Deck
+
+The four pictures in art/sideb (tapeA.png, tapeBase.png, taperoll.png and
+wheel.png) are from SideB, Copyright 2026 CharlexH, used under the Apache
+License, Version 2.0 (see LICENSE-APACHE.txt).
+Source: https://github.com/CharlexH/SideB, commit 322102f44642fa11eb3ee335383e96b2e2f1e688,
+folder package/SideB.pak/resources. The picture files are unchanged. The app
+scales and layers them when it draws.
+
+The worn labels in art/labels are our own, made by tools/make_labels.py.
+The code, screen layout and everything else here are original to Tape Deck and
+under the MIT licence (see LICENSE).
+Tape Deck is not connected with or approved by SideB, CharlexH, Spotify or
+Music Assistant.

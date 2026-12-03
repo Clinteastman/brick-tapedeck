@@ -1,0 +1,150 @@
+"""Draws every screen to shots/*.png using the pretend server. Opens no window, plays nothing."""
+
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import pygame  # noqa: E402
+
+from fakeserver.fake_ma import TOKEN, FakeMA  # noqa: E402
+from tapedeck.app import App  # noqa: E402
+from tapedeck.client import Client  # noqa: E402
+from tapedeck.config import Config, State  # noqa: E402
+from tapedeck.ui import H, UI, W  # noqa: E402
+
+
+class Session:
+    def __init__(self, out, token=TOKEN, player="den"):
+        self.out = out
+        self.server = FakeMA(speed=10).start()
+        self.temp = tempfile.TemporaryDirectory()
+        state = State(self.temp.name)
+        if player:
+            state.set("player", player)
+        config = Config(self.temp.name)
+        config["server"] = self.server.url
+        self.client = Client(self.server.url, token)
+        self.app = App(self.client, config, state)
+        self.ui = UI(self.app, pygame.display.set_mode((W, H)), ROOT / "art")
+        self.client.start()
+
+    def run(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.app.tick()
+            self.ui.draw()
+            time.sleep(0.01)
+
+    def press(self, *buttons):
+        for b in buttons:
+            self.app.press(b)
+            self.run(0.05)
+
+    def shot(self, name, wait=0.4):
+        self.run(wait)
+        pygame.image.save(self.ui.screen, str(self.out / f"{name}.png"))
+        print(name)
+
+    def close(self):
+        self.client.stop()
+        self.server.stop()
+        self.temp.cleanup()
+
+
+def main(out):
+    out.mkdir(exist_ok=True)
+    pygame.display.init()
+    pygame.font.init()
+
+    s = Session(out, token="")
+    s.shot("01-no-token")
+    s.close()
+
+    s = Session(out, player=None)
+    s.shot("02-choose-speaker", 1)
+    s.close()
+
+    s = Session(out)
+    s.shot("03-nothing-playing", 1)
+    with s.server._lock:
+        s.server._play_media({"queue_id": "den", "media": "library://album/album1"})
+    s.shot("04-playing", 4)
+    s.press("right", "right")
+    s.shot("05-cueing", 0.8)
+    s.run(1)
+    s.press("b")
+    s.shot("06-recent", 0.6)
+    s.press("r1", "r1", "down")
+    s.shot("07-radio", 0.6)
+    s.press("r1", "down", "a")
+    s.shot("08-album", 0.6)
+    s.press("down", "down", "down", "select")
+    s.shot("08b-song-menu")
+    s.press("b", "r1", "r1", "r1")
+    s.run(0.6)
+    s.press("down", "down")
+    s.shot("08c-queue")
+    s.press("select")
+    s.shot("08d-queue-menu")
+    s.press("b", "l1", "l1", "l1")
+    s.run(0.6)
+    s.server.faults["fail"]["music/artists/library_items"] = (999, "Spotify rate limit")
+    s.press("b", "r1")
+    s.server.faults["fail"]["music/artists/library_items"] = (1, "This source is not answering")
+    s.run(14)
+    s.shot("09-error", 0.2)
+    s.server.faults["fail"].clear()
+    s.press("y")
+    for ch in "song":
+        s.app.search.type(ch)
+    s.shot("10-search")
+    s.press("start")
+    s.shot("11-results", 0.6)
+    s.press("b", "b", "b")
+    s.app.show("deck")
+    s.press("start", "a", "down", "a")
+    s.shot("11b-options")
+    s.press("b")
+    s.shot("11c-shuffle-on")
+    s.app.open_setup()
+    s.shot("11d-settings")
+    s.press("b")
+    s.press("x", "down")
+    s.shot("12-speakers")
+
+    class Local:
+        installed, on, client_id = True, False, "brick"
+
+        def text(self):
+            return "Pairing code 123456. Type it into Music Assistant." if self.on else ""
+
+        def stop(self):
+            pass
+
+    s.app.local = Local()
+    s.press("up", "up", "up")
+    s.shot("12b-this-brick-off")
+    s.app.local.on = True
+    s.shot("12c-this-brick-pairing")
+    s.app.local = None
+    s.press("down", "down", "up", "up", "down")
+    s.press("y")
+    s.shot("13-move")
+    s.press("b", "b")
+    with s.server._lock:
+        s.server._play_media({"queue_id": "den", "media": "library://radio/radio0"})
+    s.press("start")
+    s.shot("14-radio-playing", 1)
+    s.press("left")
+    s.shot("15-message", 0.2)
+    s.close()
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "shots")

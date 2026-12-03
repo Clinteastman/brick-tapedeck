@@ -1,0 +1,19 @@
+#!/bin/sh
+# Removes Tape Deck and nothing else.  Run:  sh /userdata/roms/ports/tapedeck/uninstall
+# No .sh ending, so KNULLI does not list it as a game.
+set -eu
+APPDIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+PORTS=$(dirname "$APPDIR")
+if [ "$(basename "$APPDIR")" != tapedeck ] || [ ! -f "$APPDIR/tapedeck/deck.py" ]; then
+    echo "This is not a Tape Deck folder: $APPDIR. Nothing was removed." >&2
+    exit 1
+fi
+[ -f "$APPDIR/token.txt" ] && HAD_TOKEN=1 || HAD_TOKEN=0
+[ -f "$APPDIR/cloudflare.txt" ] && HAD_LINK=1 || HAD_LINK=0
+cd /
+rm -f "$PORTS/Tape Deck.sh"
+rm -rf "$APPDIR"
+echo "Tape Deck has been removed."
+[ "$HAD_TOKEN" = 1 ] && echo "Also delete its token in Music Assistant, so it can not be used again."
+[ "$HAD_LINK" = 1 ] && echo "Also delete its service token in Cloudflare."
+echo "Update the game list in KNULLI to clear it from the menu."

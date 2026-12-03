@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+journal/
+vendor/
+shots/
+token.txt
+cloudflare.txt
+config.json
+state.json
+*.log
+*.tmp
+*.bad

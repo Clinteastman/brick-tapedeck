@@ -1,0 +1,12 @@
+#!/bin/bash
+# Keeps the audio chip's compressor off for music apps on headphones. See compressor_off.py.
+# Remove with: sh tools/compressor.sh undo   (from the brick-tapedeck folder on the PC)
+P=/userdata/system/compressor_off/compressor_off.py
+PID=/var/run/compressor_off.pid
+running() { [ -f "$PID" ] && grep -q compressor_off "/proc/$(cat "$PID")/cmdline" 2>/dev/null; }
+case "$1" in
+    start) running || { setsid python3 -B "$P" </dev/null >/dev/null 2>/tmp/compressor_off.log & echo $! > "$PID"; } ;;
+    stop)  running && kill "$(cat "$PID")"; rm -f "$PID" ;;
+    status) running && echo started || echo stopped ;;
+esac
+exit 0
