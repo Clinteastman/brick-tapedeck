@@ -19,9 +19,9 @@ handheld running [KNULLI](https://knulli.org).
 It is a hobby project. It is tested on one TrimUI Brick Pro with KNULLI and Music
 Assistant 2.11. Other devices may need different button numbers (`tapedeck/inputs.py`).
 
-| Browse | Options |
-|---|---|
-| ![Album list](docs/album.png) | ![Options](docs/options.png) |
+| Browse | Speakers | Options |
+|---|---|---|
+| ![Album list](docs/album.png) | ![Speaker list](docs/speakers.png) | ![Options](docs/options.png) |
 
 ## Install
 
