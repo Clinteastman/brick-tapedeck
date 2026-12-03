@@ -1,6 +1,7 @@
 """The moving cassette. Tape pictures come from SideB (Apache-2.0), see NOTICE.
 
-The worn paper labels in art/labels are our own, made by tools/make_labels.py.
+The worn paper labels in art/labels and the turning parts in art/deck are our own,
+made by tools/make_labels.py and tools/make_deck.py.
 """
 
 import math
@@ -51,8 +52,9 @@ class Cassette:
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
         load = lambda n: pygame.image.load(str(art / "sideb" / f"{n}.png")).convert_alpha()  # noqa: E731
         self._roll_art = load("taperoll")
-        wheel = pygame.transform.smoothscale(load("wheel"), (self._s(120), self._s(120)))
-        self._wheels = [pygame.transform.rotozoom(wheel, i * 360 / FRAMES, 1) for i in range(FRAMES)]
+        turning = lambda n, size: pygame.transform.smoothscale(pygame.image.load(str(art / "deck" / f"{n}.png")).convert_alpha(), (self._s(size),) * 2)  # noqa: E731
+        self._parts = {"spool": turning("spool", 120), "sprocket": turning("sprocket", 72), "light": turning("light", 120)}
+        self._turned = {}
         self._rolls = {}
         self._labels = {}
         self._heart = None
@@ -175,7 +177,7 @@ class Cassette:
         """Draw only the windows that have changed. Returns the places that did."""
         out = []
         for i in (0, 1):
-            frame = int(self.angle[i] * FRAMES / 360) % FRAMES
+            frame = self._frame(i)
             if self._shown[i] != frame:
                 self._shown[i] = frame
                 out.append(screen.blit(self._spinning(i, frame), self.windows[i].move(at)))
@@ -188,15 +190,45 @@ class Cassette:
     def _spinning(self, i, frame):
         """A wheel in its hole, with the label round it, ready to copy."""
         if (i, frame) not in self._spun:
-            area, wheel = self.windows[i], self._wheels[frame]
+            area = self.windows[i]
             picture = pygame.Surface(area.size).convert() if pygame.display.get_surface() else pygame.Surface(area.size)
             picture.fill((14, 14, 15))
-            cx, cy = REELS[i]
-            w, h = wheel.get_size()
-            picture.blit(wheel, (self._s(cx) - w // 2 - area.x, self._s(cy) - h // 2 - area.y))
+            for part in ("sprocket", "spool"):  # the deck's own, inside the tape's
+                wheel = self._wheel(part, frame)
+                picture.blit(wheel, wheel.get_rect(center=(self._s(REELS[i][0]) - area.x, self._s(REELS[i][1]) - area.y)))
             picture.blit(self.front, (0, 0), area)
             self._spun[i, frame] = picture
         return self._spun[i, frame]
+
+    def _wheel(self, part, frame):
+        """A spool or a sprocket turned this far. The light on it does not turn."""
+        if (part, frame) not in self._turned:
+            flat = self._parts[part]
+            n = flat.get_width()
+            picture = pygame.Surface((n, n), pygame.SRCALPHA)
+            turned = pygame.transform.rotozoom(flat, frame * 360 / FRAMES, 1)
+            picture.blit(turned, turned.get_rect(center=(n // 2, n // 2)))
+            light = self._parts["light"]
+            picture.blit(light, light.get_rect(center=(n // 2, n // 2)), special_flags=pygame.BLEND_RGB_MULT)
+            self._turned[part, frame] = picture
+        return self._turned[part, frame]
+
+    def _frame(self, i):
+        return int(self.angle[i] * FRAMES / 360) % FRAMES
+
+    def whole(self, progress):
+        """The tape by itself, with holes where the sprockets go."""
+        out = pygame.Surface(self.size, pygame.SRCALPHA)
+        for i, (cx, cy) in enumerate(REELS):
+            spool = self._wheel("spool", self._frame(i))
+            out.blit(spool, spool.get_rect(center=(self._s(cx), self._s(cy))))
+        out.blit(self.front, (0, 0))
+        out.blit(self._tape(*(self._step(r) for r in roll_sizes(progress))), self.windows[2])
+        return out
+
+    def sprockets(self, seek=0):
+        """The deck's two sprockets as (picture, where on the tape they go), turned `seek` degrees out of line."""
+        return [(self._wheel("sprocket", (self._frame(i) + round(seek * FRAMES / 360)) % FRAMES), REELS[i]) for i in (0, 1)]
 
     def _tape(self, left, right):
         area = self.windows[2]

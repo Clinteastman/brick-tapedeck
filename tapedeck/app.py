@@ -45,6 +45,7 @@ class App:
         self.leds = leds
         self.colour_of = lambda now: None
         self.last_press = clock()
+        self.presses = 0
         self._words_asked = False
         self._ducked = bool(state.get("ducked"))  # muted, as far as is known
         self._quiet = False  # wanted muted
@@ -400,6 +401,7 @@ class App:
         return [
             *self.deck.options(),
             *self._led_row(),
+            ("Moving tape", "On" if self.tape_moves else "Off", "It comes out of the deck, and goes back in"),
             ("Screen off", SCREEN_WORDS[self.screen_limit()], "While the Brick plays and no button is pressed"),
             ("Settings", "Open", "Music Assistant address, token and away from home"),
             *self._extras_row(),
@@ -429,6 +431,10 @@ class App:
                 self.deck.say(said)
         elif button in ("b", "start"):
             self.show(OPTIONS)
+
+    @property
+    def tape_moves(self):
+        return self.state.get("tape_moves", True) is not False
 
     def _led_row(self):
         if not (self.leds and self.leds.possible):
@@ -536,6 +542,7 @@ class App:
     def press(self, button):
         """Handle one press. A held D-pad or volume button presses again by itself."""
         self.last_press = self._clock()
+        self.presses += 1
         if self.power and self.power.dark:
             self.power.wake()  # this press only brings the screen back
             return
@@ -614,6 +621,8 @@ class App:
         elif name == "Screen off":
             limits = list(SCREEN_WORDS)
             self.state.set("screen_off", limits[(limits.index(self.screen_limit()) + 1) % len(limits)])
+        elif name == "Moving tape":
+            self.state.set("tape_moves", not self.tape_moves)
         elif name == "LEDs":
             self.state.set("leds", self.state.get("leds", True) is False)
         else:

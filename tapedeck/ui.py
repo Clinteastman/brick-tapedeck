@@ -16,6 +16,7 @@ from . import pixelfont, qr
 from .app import BRICK, DECK, EXTRAS, OPTIONS, PLAYERS, SEARCH, SETUP, SHELF
 from .cassette import Cassette
 from .covers import Covers
+from .eject import FADE, IN, OUT, Eject
 from .shelf import ACTIONS, ROWS
 from .voice import IDLE, LISTENING
 
@@ -55,6 +56,11 @@ class UI:
         self._text = {}
         self.cassette = Cassette(art, SCALE)
         self.covers = Covers(lambda: app.config["server"], self.cassette.face, app.picture)
+        self.eject = Eject(art)
+        self._was = app.screen
+        self._pressed = 0
+        self._old = self._new = None  # the pictures a fade goes between
+        self._faded = 0.0
         self._label = None
         app.colour_of = self._colour_of
         self._qr_for, self._qr_rows = None, ()
@@ -164,6 +170,16 @@ class UI:
         now = self._clock()
         seconds = min(0.1, now - self._frame) if self._frame else 0.0
         self._frame = now
+        self._moving_tape(now)
+        self.eject.prepare()
+        if self.eject.kind == OUT:
+            # the deck stays as it was until the tape is out of it
+            place = self.eject.step(self.screen, now, self.cassette, self._progress(self.app.deck.now()))
+            if place:
+                if self.app.deck.toast:
+                    self._draw_over()  # or it would be behind the tape
+                return [place]
+            self._fade(now)
         sig = self._signature(now)
         changed = sig != self._sig
         if changed:
@@ -172,9 +188,66 @@ class UI:
             getattr(self, "_draw_" + self.app.screen)()
             self._draw_over()
         places = []
+        if self.eject.kind == IN:
+            place = None
+            if not self._old or changed:
+                place = self.eject.step(self.screen, now, self.cassette, self._progress(self.app.deck.now()))
+            if self._old:
+                if changed:
+                    self._readout(True)
+                    if self.app.deck.toast:
+                        self._draw_over()
+                self._blend(now, changed)
+                return True
+            if place:
+                readout = self._readout(changed)
+                if self.app.deck.toast:
+                    self._draw_over()  # or it would be behind the tape
+                return changed or [place, *readout]
+            self._sig = None  # all of it again, to be sure
+            return self.draw()
         if self.app.screen == DECK and not (self.app.deck.confirm or self.app.menu or self._banner()):
             places = self._animate(seconds, changed)
+        if self._old:
+            self._blend(now, changed)
+            return True
         return changed or places
+
+    def _fade(self, now):
+        """From what is on the screen now to whatever is drawn next."""
+        self._old, self._new, self._faded = self.screen.copy(), None, now
+        self._sig = None
+
+    def _blend(self, now, changed):
+        if changed or not self._new:
+            self._new = self.screen.copy()
+        self.screen.blit(self._new, (0, 0))
+        left = 1 - (now - self._faded) / FADE
+        if left <= 0:
+            self._old = self._new = None
+            return
+        self._old.set_alpha(int(255 * left * left * (3 - 2 * left)))
+        self.screen.blit(self._old, (0, 0))
+
+    def _moving_tape(self, now):
+        """Take the tape out on the way to the lists, and put one in on the way back. Any press ends it."""
+        a = self.app
+        was, self._was = self._was, a.screen
+        moving = self.eject.kind or self._old
+        lost = a.screen not in (DECK, SHELF, SEARCH) or (self.eject.kind and (a.screen == DECK) != (self.eject.kind == IN))
+        if moving and (lost or a.presses != self._pressed or a.deck.confirm or a.menu or self._banner()):
+            self.eject.stop()
+            self._old = self._new = None
+            self._sig = None
+            return  # somebody in a hurry: straight there, with nothing new started
+        if was == a.screen or not a.tape_moves or a.deck.confirm or self._banner():
+            return
+        kind = OUT if was == DECK and a.screen in (SHELF, SEARCH) else IN if a.screen == DECK and was in (SHELF, SEARCH) else None
+        if kind:
+            self._pressed = a.presses
+            if kind == IN and self.eject.ready:
+                self._fade(now)
+            self.eject.start(kind, now + FADE if kind == IN else now)  # it goes in once the deck can be seen
 
     def _signature(self, now):
         a, d = self.app, self.app.deck
@@ -297,7 +370,12 @@ class UI:
         if speed:
             self.cassette.turn(seconds * speed, progress)
             moved += self.cassette.move(self.screen, TAPE_AT, progress)
-        second = int(n.elapsed)
+        return moved + self._readout(fresh)
+
+    def _readout(self, fresh):
+        """The ruler and the counter, when they have moved on."""
+        n, moved = self.app.deck.now(), []
+        progress, second = self._progress(n), int(n.elapsed)
         if fresh or second != self._second:
             self._second = second
             self._ruler(n, progress)
@@ -454,14 +532,14 @@ class UI:
         self.text(LEFT, 40, title, 3, AMBER)
         pygame.draw.rect(self.screen, AMBER, (LEFT, 58, pixelfont.width(title.upper(), 3), 4))
         self.rule(74)
-        step = 90 if len(rows) < 7 else 78
+        step = 90 if len(rows) < 7 else 78 if len(rows) < 8 else 66
         for i, (name, value, what) in enumerate(rows):
-            on, y = i == cursor, 112 + i * step
+            on, y = i == cursor, 108 + i * step if step < 78 else 112 + i * step
             if on:
                 self.text(LEFT, y, ">", 4, AMBER)
             self.text(LEFT + 44, y, name, 4, AMBER if on else INK)
             self.text(RIGHT, y, value, 4, DIM if value in ("Off", "Open", "Never") else AMBER, "right")
-            self.text(LEFT + 44, y + 36, what, 2, DIM)
+            self.text(LEFT + 44, y + (31 if step < 78 else 36), what, 2, DIM)
         self._mini_bar()
 
     def _draw_setup(self):

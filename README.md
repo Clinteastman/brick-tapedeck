@@ -11,7 +11,8 @@ On the Brick, with the LEDs following the artwork:
 
 - **Remote:** browse, search and play on any of your Music Assistant speakers.
 - **Player:** the Brick can be a speaker itself, through headphones.
-- The tape turns, winds and cues like a real deck, with your album art as its label.
+- The tape turns, winds and cues like a real deck, with your album art as its label. It pops
+  up and slides out when you go to choose another (Options, Moving tape).
   The older the music, the tattier the label.
 - The LEDs take the artwork's colour and turn round the sticks like the reels.
 - A queue you can see and change: play next, add, move and remove, or go back to what has played.
@@ -145,11 +146,11 @@ python -m pytest
 `tools/deploy.sh` copies it to a Brick over ssh. Set `BRICK_SSH` to your ssh command. Set up an
 ssh key first, or it asks for the password several times.
 `tools/package.py` makes the zip for a release.
-`tools/make_labels.py` draws the worn labels, and `tools/shots.py` makes the pictures.
+`tools/make_labels.py` draws the worn labels, `tools/make_deck.py` the deck and its moving parts, and `tools/shots.py` makes the pictures.
 
 ## Licence and thanks
 
-The code is under the [MIT licence](LICENSE). The four cassette pictures in `art/sideb`
+The code is under the [MIT licence](LICENSE). The three cassette pictures in `art/sideb`
 are by CharlexH, from [SideB](https://github.com/CharlexH/SideB), under the
 [Apache License 2.0](LICENSE-APACHE.txt). See [NOTICE](NOTICE). Tape Deck is not connected
 with SideB, TrimUI, KNULLI, Spotify, Cloudflare or Music Assistant.

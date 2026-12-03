@@ -94,7 +94,7 @@ def main(out):
     s.shot("05-cueing", 0.8)
     s.run(1)
     s.press("b")
-    s.shot("06-recent", 0.6)
+    s.shot("06-recent", 2)  # the tape comes out first
     s.press("r1", "r1", "down")
     s.shot("07-radio", 0.6)
     s.press("r1", "down", "a")
