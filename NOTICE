@@ -8,6 +8,7 @@ folder package/SideB.pak/resources. The picture files are unchanged. The app
 scales and layers them when it draws.
 
 The worn labels in art/labels are our own, made by tools/make_labels.py.
+The album cover seen in docs/demo.webp belongs to its owner.
 The code, screen layout and everything else here are original to Tape Deck and
 under the MIT licence (see LICENSE).
 Tape Deck is not connected with or approved by SideB, CharlexH, Spotify or

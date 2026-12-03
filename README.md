@@ -5,6 +5,10 @@ handheld running [KNULLI](https://knulli.org).
 
 ![Tape Deck playing](docs/playing.png)
 
+On the Brick, with the LEDs following the artwork:
+
+![Tape Deck playing on a TrimUI Brick, its reels and LEDs turning](docs/demo.webp)
+
 - **Remote:** browse, search and play on any of your Music Assistant speakers.
 - **Player:** the Brick can be a speaker itself, through headphones.
 - The tape turns, winds and cues like a real deck, with your album art as its label.
