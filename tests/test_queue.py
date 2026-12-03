@@ -57,7 +57,7 @@ def test_what_has_played_can_be_played_again(queue):
 
 def test_what_has_played_can_be_queued_again_but_not_moved(queue):
     queue.press("up", "select")
-    assert [w for w, _, _ in queue.app.menu.rows] == ["Play this now", "Play next", "Add to the end", "Clear the queue", "Refresh this list"]
+    assert [w for w, _, _ in queue.app.menu.rows] == ["Play this now", "Play next", "Add to the end", "Like", "Clear the queue", "Refresh this list"]
     queue.press("b")
     want = queue.app.queue_page.current().uri
     pick(queue, "Play next")
@@ -236,7 +236,7 @@ def test_radio_has_nothing_to_add(rig):
     rig.press("b", "r1", "r1")
     rig.until(lambda: rig.app.shelf.page.items and not rig.app.shelf.page.loading)
     rig.press("select")
-    assert [w for w, _, _ in rig.app.menu.rows] == ["Play now", "Refresh this list"]
+    assert [w for w, _, _ in rig.app.menu.rows] == ["Play now", "Sort: A to Z", "Refresh this list"]
 
 
 def test_adding_without_a_speaker_says_so(make_rig):

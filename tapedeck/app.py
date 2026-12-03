@@ -5,6 +5,7 @@ import time
 from . import client as net
 from .client import split_base
 from .deck import Deck
+from .likes import Likes
 from .localplayer import READY
 from .power import DARK, FAST, NORMAL, RECENT, REELS
 from .setup import Setup
@@ -23,6 +24,7 @@ HOME_CHECK = 60.0
 BRICK = "@brick"
 DECK, SHELF, SEARCH, PLAYERS, OPTIONS = "deck", "shelf", "search", "players", "options"
 SETUP = "setup"
+LIKE = ("Like", None, False)
 TRIAL = 20.0
 
 
@@ -49,8 +51,12 @@ class App:
         client.expect = state.get("server_id") or ""
         self.deck = Deck(client, config, state, clock)
         self.queue_page = QueuePage(client, self.deck, clock)
-        self.shelf = Shelf(client, clock, extra=(self.queue_page,))
+        self.shelf = Shelf(client, clock, extra=(self.queue_page,), state=state)
         self.menu = None
+        self.likes = Likes(client, self.deck.say)
+        self._song = ""
+        self._like_server = ""
+        self._like_at = None  # the Like row in the menu, as (row, song, its name)
         self._list_seen = None
         self._list_due = None
         self.search = Search(client, clock)
@@ -73,6 +79,7 @@ class App:
         self.client.pump()
         self.deck.tick()
         self._follow_queue()
+        self._follow_likes()
         for page in (self.shelf.page, self.search.page):
             if page:
                 page.tick()
@@ -108,6 +115,7 @@ class App:
         if self.voice:
             self.voice.cancel()
         self._link_due = 0.0
+        self.likes.forget()
         self.client.reconnect()
         if self.local:
             self.local.restart()
@@ -122,6 +130,50 @@ class App:
             self._list_due = None
             if self.screen == SHELF and self.shelf.page is self.queue_page:
                 self.queue_page.refresh()
+
+    def _follow_likes(self):
+        """Know whether the song that is playing is liked, and keep an open menu right."""
+        ready = self.client.state == net.READY
+        server = self.client.server_info.get("server_id") or ""
+        if ready and server != self._like_server:
+            self._like_server = server
+            self.likes.clear()
+        song = self.deck.song() if ready else ""
+        if song != self._song or (song and not self.likes.known(song)):
+            self._song = song
+            self.likes.look(song)
+        if not self.menu or not self._like_at:
+            return
+        at, uri, name = self._like_at
+        if ready and not self.likes.known(uri):
+            self.likes.look(uri)
+        row = self._like_row(uri, name)
+        if self.menu.rows[at][0] != row[0]:
+            self.menu.rows[at] = row
+
+    def _like_row(self, uri, name):
+        if not self.likes.liked(uri):
+            return ("Like", lambda: self.likes.like(uri), False)
+        sure = [("Keep it", lambda: None, False), ("Unlike it", lambda: self.likes.unlike(uri), False)]
+        # named, as the tape behind may have moved on to another song
+        return ("Unlike", lambda: self._show_menu(name, sure), False)
+
+    def _show_menu(self, title, rows, song=""):
+        """Open a menu, with Like as row `rows.index(LIKE)` when there is a song to like."""
+        self._like_at = None
+        if LIKE in rows:
+            at = rows.index(LIKE)
+            rows[at] = self._like_row(song, title)
+            self._like_at = (at, song, title)
+            self.likes.look(song)
+        self.menu = Menu(title, rows)
+
+    def _like_playing(self):
+        song, name = self.deck.song(), self.deck.now().title
+        if song:
+            self._like_row(song, name)[1]()
+        else:
+            self.deck.say("Only Spotify songs can be liked." if name else "Nothing is playing.")
 
     def _open_menu(self, page):
         item, qid = page.current(), self.queue_page.qid
@@ -145,16 +197,39 @@ class App:
                     ("Move down", lambda: moved(1), True),
                     ("Remove", lambda: self.deck.queue_remove(qid, item), False),
                 ]
+            if self._likeable(item):
+                rows.append(LIKE)
             rows.append(("Clear the queue", lambda: self.deck.queue_clear(qid), False))
         elif item and item.uri and item.kind != "folder":
             rows = [("Play now", lambda: self._play_row(page, item), False)]
             if item.kind not in ("radio", "shuffle_all"):
                 rows += self._add_rows(item)
+            if self._likeable(item):
+                rows.append(LIKE)
+        if page.sorting and (item or page.error):
+            rows.append((f"Sort: {page.sorting.now}", lambda: self._open_sorts(page), False))
         if not rows:
             page.refresh()
             return
         rows.append(("Refresh this list", page.refresh, False))
-        self.menu = Menu(page.parent.name if item.kind in ("play_all", "shuffle_all") else item.name, rows)
+        title = item.name if item else page.title
+        if item and item.kind in ("play_all", "shuffle_all"):
+            title = page.parent.name
+        self._show_menu(title, rows, item.uri if item else "")
+
+    @staticmethod
+    def _likeable(item):
+        return item.spotify and "://track/" in item.uri
+
+    def _open_sorts(self, page):
+        ways = list(page.sorting.ways)
+
+        def row(words):
+            mark = " *" if words == page.sorting.now else ""
+            return (words + mark, lambda: page.sort_by(words), False)
+
+        self._show_menu("Sort", [row(w) for w in ways])
+        self.menu.cursor = ways.index(page.sorting.now)
 
     def _add_rows(self, item):
         return [
@@ -483,6 +558,8 @@ class App:
             d.nudge_volume(1 if button == "up" else -1)
         elif button == "select":
             d.toggle_mute()
+        elif button == "logo":
+            self._like_playing()
         elif button == "start":
             self.show(OPTIONS)
 

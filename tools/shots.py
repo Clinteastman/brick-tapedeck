@@ -57,6 +57,15 @@ class Session:
         self.temp.cleanup()
 
 
+class Lights:
+    """A Brick's lights, which do nothing here."""
+
+    possible = True
+
+    def show(self, _colour, _turning):
+        pass
+
+
 def main(out):
     out.mkdir(exist_ok=True)
     pygame.display.init()
@@ -75,6 +84,11 @@ def main(out):
     with s.server._lock:
         s.server._play_media({"queue_id": "den", "media": "library://album/album1"})
     s.shot("04-playing", 4)
+    s.press("logo")
+    s.shot("04b-liked", 5)
+    s.press("logo")
+    s.shot("04c-menu")
+    s.press("b")
     s.press("right", "right")
     s.shot("05-cueing", 0.8)
     s.run(1)
@@ -86,6 +100,9 @@ def main(out):
     s.shot("08-album", 0.6)
     s.press("down", "down", "down", "select")
     s.shot("08b-song-menu")
+    s.press("b", "b", "select", "down", "down", "down", "a")
+    s.shot("08e-sort")
+    s.press("b", "a", "select")
     s.press("b", "r1", "r1", "r1")
     s.run(0.6)
     s.press("down", "down")
@@ -100,6 +117,13 @@ def main(out):
     s.run(14)
     s.shot("09-error", 0.2)
     s.server.faults["fail"].clear()
+    s.app.shelf.page.refresh()
+    s.run(1)
+    if s.app.shelf.depth == 1:
+        s.press("a")
+        s.run(1)
+    s.press("down", "down")
+    s.shot("09b-artist")
     s.press("y")
     for ch in "song":
         s.app.search.type(ch)
@@ -108,8 +132,10 @@ def main(out):
     s.shot("11-results", 0.6)
     s.press("b", "b", "b")
     s.app.show("deck")
+    s.app.leds = Lights()
     s.press("start", "a", "down", "a")
     s.shot("11b-options")
+    s.app.leds = None
     s.press("b")
     s.shot("11c-shuffle-on")
     s.app.open_setup()

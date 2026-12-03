@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from . import client as net
 from .errors import friendly
-from .media import domain, source_name
+from .media import domain, only_spotify, source_name
 from .rescue import Rescue
 
 SEEK_WAIT = 0.6
@@ -323,6 +323,13 @@ class Deck:
             out.elapsed = min(out.elapsed, out.duration)
         out.elapsed = max(0.0, out.elapsed)
         return out
+
+    def song(self):
+        """The address of the Spotify song that is playing, or "" for anything else."""
+        q = self.queue() or {}
+        item = q.get("current_item") if q.get("active") else None
+        media = (item or {}).get("media_item") or {}
+        return (media.get("uri") or "") if media.get("media_type") == "track" and only_spotify(media) else ""
 
     def reel_speed(self):
         """How the reels turn: 1 is playing, more or less than that is winding, 0 is still."""

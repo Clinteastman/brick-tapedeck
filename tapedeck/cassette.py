@@ -20,6 +20,8 @@ STRIP = (34, 28, 820, 80)
 LABELS = 3
 AGES = (3, 15, 30)  # years old when a label turns light, worn, then tatty
 FRAMES = 90
+HEART = (".##.##.", "#+#####", "#######", "#######", ".#####.", "..###..", "...#...")
+STICKER_AT, DOT = (792, 306), 9
 RED, CREAM, INK = (196, 64, 52), (240, 232, 214), (38, 34, 32)
 
 
@@ -53,6 +55,7 @@ class Cassette:
         self._wheels = [pygame.transform.rotozoom(wheel, i * 360 / FRAMES, 1) for i in range(FRAMES)]
         self._rolls = {}
         self._labels = {}
+        self._heart = None
         self._folder = art
         self.face = (self._s(FACE[0]), self._s(FACE[1]))
         full = pygame.Surface(NATIVE, pygame.SRCALPHA)
@@ -86,11 +89,11 @@ class Cassette:
             self._labels[look] = out
         return self._labels[look]
 
-    def set_label(self, fonts, title, sub, colour, cover, fit, look_key="", year=None):
+    def set_label(self, fonts, title, sub, colour, cover, fit, look_key="", year=None, liked=False):
         """Stick a worn paper label on a fresh copy of the shell.
 
         cover is a picture the size of self.face, or None for a plain printed label.
-        The older the music, the more worn the label.
+        The older the music, the more worn the label. A liked song has a heart stuck on it.
         """
         shape, wear, under = self._layers(look_for(look_key or title, stage_for(year, time.localtime().tm_year)))
         paper = pygame.Surface(self.face, pygame.SRCALPHA)
@@ -111,8 +114,27 @@ class Cassette:
         at = (self._s(PLATE_AT[0]), self._s(PLATE_AT[1]))
         front.blit(under, at)
         front.blit(paper, at)
+        if liked:
+            sticker = self._sticker()
+            middle = (at[0] + self._s(STICKER_AT[0]), at[1] + self._s(STICKER_AT[1]))
+            front.blit(sticker, sticker.get_rect(center=middle))
         self.front = front
         self._spun = {}
+
+    def _sticker(self):
+        """A chunky heart cut out with a white edge, stuck on a bit crooked."""
+        if self._heart is None:
+            dot = max(2, self._s(DOT))
+            cells = {(x + 1, y + 1): c for y, line in enumerate(HEART) for x, c in enumerate(line) if c != "."}
+            edge = {(x + dx, y + dy) for x, y in cells for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
+            flat = pygame.Surface((dot * 9 + 8, dot * 9 + 8), pygame.SRCALPHA)
+            for shift, colour in ((5, (0, 0, 0, 90)), (2, (250, 246, 236))):
+                for x, y in edge:
+                    flat.fill(colour, (x * dot + shift, y * dot + shift, dot, dot))
+            for (x, y), c in cells.items():
+                flat.fill((250, 170, 160) if c == "+" else (214, 52, 60), (x * dot + 2, y * dot + 2, dot, dot))
+            self._heart = pygame.transform.rotozoom(flat, -11, 1)
+        return self._heart
 
     def _printed(self, paper, colour):
         """What a tape with no artwork looks like: stripes and ruled lines."""

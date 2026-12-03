@@ -36,6 +36,7 @@ class Item:
     path: str = ""
     spotify: bool = False
     sources: tuple = ()  # for a saved artist: where else to look, as (provider, id)
+    year: int = 0
 
 
 def _names(artists):
@@ -96,6 +97,7 @@ def make_item(d, with_kind=False):
         path=d.get("path") or "",
         spotify=only_spotify(d),
         sources=_sources(d) if kind == "artist" else (),
+        year=d["year"] if kind == "album" and isinstance(d.get("year"), int) else 0,
     )
 
 

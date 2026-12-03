@@ -561,7 +561,7 @@ def test_artist_still_shows_the_library_when_the_service_fails(rig):
     page = open_artist(rig)
     rig.until(lambda: not page.looking)
     assert page.note == "Spotify is busy" and not page.error
-    assert [i.kind for i in page.items].count("track") == 3
+    assert [i.kind for i in page.items].count("track") == 6  # 3 saved, and 3 more from the quick search
 
 
 def test_a_slow_list_of_albums_is_asked_for_again():
@@ -581,7 +581,8 @@ def test_a_slow_list_of_albums_is_asked_for_again():
     for _ in range(2):  # nothing saved in the library
         asked.pop(0)[1]([], None)
     page.tick()
-    top, albums = asked
+    top, albums, songs = asked
+    songs[1]({}, None)
     asked.clear()
     top[1](None, net.MAError(25, "slow down"))
     now[0] = 26.0
@@ -1379,3 +1380,144 @@ def test_a_speaker_out_of_touch_says_so_and_says_when_it_is_back(rig):
         rig.server._event("player_updated", "den", dict(rig.server.players["den"]))
     rig.until(lambda: rig.deck.toast == "Den is back.")
     assert not rig.deck.out_of_touch
+
+
+# songs on an artist's page, and sorting
+
+
+def artist_page(sources=(("spotify--x", "p"),), state=None, albums=(), tracks=()):
+    """An artist's page with nothing slow answered yet, and what it asks for."""
+    from tapedeck import shelf
+    from tapedeck.media import Item
+
+    asked = {}
+
+    class Client:
+        def read(self, command, done, **args):
+            asked[command.split("/")[-1]] = (done, args)
+
+    item = Item("Pixies", kind="artist", uri="library://artist/1", item_id="1", provider="library", sources=sources)
+    page = shelf.open_item(Client(), item, clock=lambda: 0.0, state=state)
+    page.open()
+    asked["artist_albums"][0](list(albums), None)
+    asked["artist_tracks"][0](list(tracks), None)
+    page.tick()
+    return page, asked
+
+
+def song(name, uri=None, artist="p", provider="spotify--x"):
+    return {"name": name, "uri": uri or f"spotify://track/{name}", "media_type": "track", "provider": provider, "artists": [{"name": "Pixies", "item_id": artist}]}
+
+
+def record(name, year):
+    return {"name": name, "uri": f"spotify://album/{name}", "media_type": "album", "year": year, "provider": "spotify--x"}
+
+
+def shown(page, kind="track"):
+    return [i.name for i in page.items if i.kind == kind]
+
+
+def test_found_songs_show_while_top_songs_are_slow_then_the_popular_ones_go_first():
+    page, asked = artist_page(tracks=[song("Hey", "library://track/1", "1", "library"), song("Tame", "library://track/2", "1", "library")])
+    done, args = asked["search"]
+    assert args["search_query"] == "Pixies" and args["providers"] == ["spotify--x"] and args["media_types"] == ["track"]
+    done({"tracks": [song("Debaser"), song("Cover", artist="other"), song("Gigantic"), song("Hey", "spotify://track/hey"), song("Debaser", "spotify://track/again")]}, None)
+    assert shown(page) == ["Hey", "Tame", "Debaser", "Gigantic"] and page.looking
+    asked["top_tracks"][0]([song("Where"), song("Gigantic", "spotify://track/other"), song("Hey", "spotify://track/hey2")], None)
+    assert shown(page) == ["Where", "Gigantic", "Hey", "Tame", "Debaser"]
+    assert [i.uri for i in page.items if i.name == "Hey"] == ["library://track/1"]
+
+
+def test_top_songs_that_come_first_are_not_moved_by_the_search():
+    page, asked = artist_page()
+    asked["top_tracks"][0]([song("Where"), song("Hey")], None)
+    asked["search"][0]({"tracks": [song("Hey"), song("Tame"), song("Where")]}, None)
+    assert shown(page) == ["Where", "Hey", "Tame"]
+
+
+def test_a_chosen_song_stays_chosen_when_the_popular_ones_arrive():
+    page, asked = artist_page()
+    asked["search"][0]({"tracks": [song("Tame"), song("Hey")]}, None)
+    page.move(2)
+    assert page.current().name == "Tame"
+    asked["top_tracks"][0]([song("Where"), song("Hey")], None)
+    assert page.current().name == "Tame" and shown(page) == ["Where", "Hey", "Tame"]
+
+
+def test_a_quick_search_that_fails_says_nothing_and_only_spotify_is_searched():
+    page, asked = artist_page()
+    asked["search"][0](None, net.MAError(1, "no"))
+    assert page.note == ""
+    assert "search" not in artist_page(sources=(("ytmusic--y", "p"),))[1]
+
+
+def test_slow_top_songs_are_waited_for():
+    _, asked = artist_page()
+    assert asked["top_tracks"][1]["timeout"] >= 60
+
+
+def test_an_artists_albums_can_be_sorted_and_put_back(tmp_path):
+    from tapedeck.config import State
+
+    page, asked = artist_page(state=State(tmp_path), tracks=[song("Tame"), song("Hey")], albums=[record("Bossanova", 1990), record("Unknown", None), record("Doolittle", 1989)])
+    page.sort_by("Newest albums")
+    assert [i.kind for i in page.items][2] == "album" and shown(page, "album") == ["Bossanova", "Doolittle", "Unknown"]
+    page.sort_by("Oldest albums")
+    assert shown(page, "album") == ["Doolittle", "Bossanova", "Unknown"] and shown(page) == ["Tame", "Hey"]
+    asked["artist_albums"][0]([record("Surfer Rosa", 1988)], None)
+    assert shown(page, "album") == ["Surfer Rosa", "Doolittle", "Bossanova", "Unknown"]
+    page.sort_by("A to Z")
+    assert shown(page) == ["Hey", "Tame"] and [i.kind for i in page.items][:3] == ["play_all", "shuffle_all", "track"]
+    assert artist_page(state=State(tmp_path), tracks=[song("Tame"), song("Hey")])[0].sorting.now == "A to Z"
+    page.sort_by("Popular")
+    assert shown(page) == ["Tame", "Hey"] and shown(page, "album") == ["Bossanova", "Unknown", "Doolittle", "Surfer Rosa"]
+
+
+def test_a_list_is_sorted_from_its_menu_and_remembers(rig):
+    rig.press("b")
+    rig.app.shelf.switch(3)
+    rig.until(loaded(rig))
+    page = rig.app.shelf.page
+    first = page.items[0].name
+    rig.press("down", "select")
+    rows = [w for w, _, _ in rig.app.menu.rows]
+    assert "Sort: A to Z" in rows
+    rig.press(*["down"] * rows.index("Sort: A to Z"), "a")
+    assert rig.app.menu.title == "Sort" and rig.app.menu.rows[rig.app.menu.cursor][0] == "A to Z *"
+    ways = [w for w, _, _ in rig.app.menu.rows]
+    rig.press(*["down"] * ways.index("Newest"), "a")
+    assert rig.app.menu is None and page.cursor == 0
+    rig.until(lambda: not page.loading)
+    assert page.items[0].year == max(i.year for i in page.items) and page.items[0].name != first
+    sent = rig.server.commands("music/albums/library_items")[-1]
+    assert sent["sort_field"] == "year" and sent["sort_direction"] == "desc"
+    from tapedeck.shelf import Shelf
+
+    again = Shelf(rig.client, state=rig.app.state)
+    again.switch(3)
+    assert again.page.sorting.now == "Newest"
+
+
+def test_a_sort_the_server_will_not_do_can_be_changed_back(rig):
+    rig.app.state.set("sort_albums", "Newest")
+    rig.app.state.set("sort_artists", ["odd"])
+    from tapedeck.shelf import Shelf
+
+    rig.app.shelf = Shelf(rig.client, extra=(rig.app.queue_page,), state=rig.app.state)
+    rig.server.faults["fail"]["music/albums/library_items"] = (1, "No such sort")
+    rig.press("b")
+    rig.app.shelf.switch(3)
+    page = rig.app.shelf.page
+    rig.until(lambda: page.error)
+    rig.press("select")
+    assert [w for w, _, _ in rig.app.menu.rows] == ["Sort: Newest", "Refresh this list"]
+
+
+def test_lists_played_in_their_own_order_have_no_sort(rig):
+    rig.press("b")
+    rig.app.shelf.switch(3)
+    rig.until(loaded(rig))
+    rig.press("a")
+    rig.until(lambda: rig.app.shelf.depth == 2 and loaded(rig)())
+    rig.press("down", "select")
+    assert not [w for w, _, _ in rig.app.menu.rows if w.startswith("Sort")]

@@ -9,14 +9,55 @@ PAGE = 50
 NEAR_END = 10
 STALE = 300.0
 SEARCH_LIMIT = 20
+FIND = 25
 PLAYLIST_LIMIT = 10
 SLOW = 6.0  # the server gives up on a slow source at 8 seconds, then finishes it in the background
 ASK_AGAIN = (8.0, 15.0, 30.0)
 EXTRA_TIMEOUT = 25.0
+TOP_TIMEOUT = 90.0  # Spotify can keep top songs waiting for a minute
+TOP, OTHER, FOUND = range(3)  # an artist's songs: the popular ones, then the rest, then ones found by a search
 JUMP = 8
 LAST = {"internet_archive"}  # lots of home recordings, so below the other sources
 EMPTY = {"Radio": "No saved stations. Find them under Sources."}
 SEARCH_TYPES = ["track", "album", "artist", "radio"]  # playlists are slow on Spotify, so asked for on their own
+
+
+def _by(field, direction="desc"):
+    return {"sort_field": field, "sort_direction": direction}
+
+
+PLAYED = {"Recently played": _by("last_played"), "Most played": _by("play_count"), "Recently added": _by("timestamp_added")}
+SORTS = {
+    "Playlists": {"A to Z": {}, **PLAYED},
+    "Radio": {"A to Z": {}, **PLAYED},
+    "Albums": {"A to Z": {}, "Artist": _by("artist_name", "asc"), "Newest": _by("year"), "Oldest": _by("year", "asc"), **PLAYED},
+    "Artists": {"A to Z": {}, **PLAYED},
+}
+# an artist's page is sorted here, as (kinds in order, what to sort by)
+ARTIST_SORTS = {
+    "Popular": (("track", "album"), lambda item, place: place),
+    "Newest albums": (("album", "track"), lambda item, place: (not item.year, -item.year) if item.kind == "album" else place),
+    "Oldest albums": (("album", "track"), lambda item, place: (not item.year, item.year) if item.kind == "album" else place),
+    "A to Z": (("track", "album"), lambda item, place: item.name.casefold()),
+}
+
+
+class Sorting:
+    """The ways a list can be sorted, and the one in use, which is remembered."""
+
+    def __init__(self, ways, state=None, key=""):
+        self.ways, self._state, self._key = ways, state, key
+        kept = state.get(key) if state else None
+        self.now = kept if isinstance(kept, str) and kept in ways else next(iter(ways))
+
+    @property
+    def how(self):
+        return self.ways[self.now]
+
+    def choose(self, words):
+        self.now = words
+        if self._state:
+            self._state.set(self._key, words)
 
 
 class Page:
@@ -26,10 +67,12 @@ class Page:
     pairs. What they find is added without moving the cursor. An answer that took so
     long that the server gave up is asked for again after each wait in `again`.
     `order(items)` says which kinds come first, and `match(item)` how well one fits.
+    `sorting` is how it can be sorted: by the server, or here when it is `ranked`.
     """
 
-    def __init__(self, title, fetch, parent=None, clock=time.monotonic, empty="Nothing here", extras=(), order=None, match=None):
+    def __init__(self, title, fetch, parent=None, clock=time.monotonic, empty="Nothing here", extras=(), order=None, match=None, sorting=None, ranked=False):
         self.empty = empty
+        self.sorting, self._ranked, self._places = sorting, ranked, {}
         self._extras, self._order, self._match = extras, order, match
         self._moved = False
         self._waiting = []
@@ -63,6 +106,14 @@ class Page:
 
     def refresh(self):
         self._load(0)
+
+    def sort_by(self, words):
+        self.sorting.choose(words)
+        self.cursor, self._moved = 0, False
+        if self._ranked and self.loaded_at is not None:
+            self._add([])
+        else:
+            self.refresh()
 
     def move(self, step):
         if self.items:
@@ -102,12 +153,16 @@ class Page:
                         for name, kind in (("Play all", "play_all"), ("Shuffle all", "shuffle_all"))
                     ]
                 self.items = head + items
+                self._places = {i.uri: (OTHER, n) for n, i in enumerate(items)}
                 if self._order:
                     self._add([])
                 self._settled()
                 self.cursor = min(self.cursor, max(0, len(self.items) - 1))
                 self._waiting = [(self._clock(), ask, again) for ask, again in self._extras]
             else:
+                if self.sorting:  # a song played since the last part can move what is in this one
+                    here = {i.uri for i in self.items}
+                    items = [i for i in items if i.uri not in here]
                 self.items += items
             self.more = more
             self._offset = offset + count
@@ -129,7 +184,7 @@ class Page:
             ask(self._extra_done(self._asked, now, ask, again))
 
     def _extra_done(self, ticket, began, ask, again):
-        def done(items, error, more=()):
+        def done(items, error, more=(), level=OTHER):
             if ticket != self._asked:
                 return
             now = self._clock()
@@ -139,12 +194,32 @@ class Page:
             elif error:
                 self.note = friendly(error)
             self._waiting += [(now, m, waits) for m, waits in more]
-            self._add(items)
+            self._add(items, level)
 
         return done
 
-    def _add(self, items):
+    def _place(self, items, level):
+        """Remember where an artist's songs come, and return the ones that are not here yet."""
+        known = {_same(i): i.uri for i in reversed(self.items) if i.kind == "track"}
+        uris = {i.uri for i in self.items}
+        fresh = []
+        for n, item in enumerate(items, len(self._places)):  # after what is here at the same level
+            song = item.kind == "track"
+            uri = item.uri if item.uri in uris else known.get(_same(item)) if song else None
+            if uri is None:
+                fresh.append(item)
+                uris.add(item.uri)
+                if song:
+                    known[_same(item)] = item.uri
+            # a song already in the list moves up, and the list keeps the copy it has
+            uri = uri or item.uri
+            self._places[uri] = min(self._places.get(uri, (level, n)), (level, n))
+        return fresh
+
+    def _add(self, items, level=OTHER):
         here = self.current()
+        if self._ranked:
+            items = self._place(items, level)
         uris = {i.uri for i in self.items}
         saved = {_same(i) for i in self.items if i.provider == "library"}
         fresh = []
@@ -155,8 +230,13 @@ class Page:
         both = self.items + fresh
         first = self._order(both) if self._order else ()
         kinds = list(dict.fromkeys(["play_all", "shuffle_all", *first, *(i.kind for i in both)]))
-        fit = self._match or (lambda item: 0)
-        self.items = sorted(both, key=lambda i: (kinds.index(i.kind), domain(i.provider) in LAST, -fit(i)))
+
+        def by(item):
+            if self._ranked:
+                return self.sorting.how[1](item, self._places.get(item.uri, (OTHER, 0)))
+            return -self._match(item) if self._match else 0
+
+        self.items = sorted(both, key=lambda i: (kinds.index(i.kind), domain(i.provider) in LAST, by(i)))
         # only follow a row that was chosen: an untouched list stays at its top, the best match
         if self._moved and here in self.items:
             self.cursor = self.items.index(here)
@@ -167,9 +247,10 @@ def _same(item):
     return item.kind, item.name.casefold(), item.sub.casefold()
 
 
-def paged(client, command, pages=True, **args):
+def paged(client, command, pages=True, sorting=None, **args):
     def fetch(offset, done):
         extra = {"offset": offset} if pages and offset else {}
+        extra.update(sorting.how if sorting else {})
 
         def got(result, error):
             raw = result if isinstance(result, list) else []
@@ -199,24 +280,44 @@ def artist_fetch(client, ids):
     return fetch
 
 
-def artist_extras(client, item, ids):
-    """The artist's top songs, and every album their music services have."""
+def _by_artist(raw, item_id):
+    artists = raw.get("artists") if isinstance(raw, dict) else None
+    return any(isinstance(a, dict) and str(a.get("item_id")) == item_id for a in artists or [])
 
-    def asker(command, **args):
+
+def artist_extras(client, item, ids):
+    """The artist's top songs, and every album their music services have.
+
+    Spotify's top songs can be very slow, so a quick search shows some songs meanwhile.
+    """
+
+    def asker(command, level=OTHER, timeout=EXTRA_TIMEOUT, **args):
         def ask(done):
             def got(result, error):
-                done([] if error else make_items(result), error)
+                done([] if error else make_items(result), error, level=level)
 
-            client.read(command, got, timeout=EXTRA_TIMEOUT, **args)
+            client.read(command, got, timeout=timeout, **args)
 
         return ask
 
-    asks = [asker("music/artists/top_tracks", limit=PAGE, **ids)]
+    def searcher(provider, item_id):
+        def ask(done):
+            def got(result, _error):  # only for show until the top songs come
+                raw = (result or {}).get("tracks") or []
+                done(make_items([d for d in raw if _by_artist(d, item_id)]), None, level=FOUND)
+
+            client.read("music/search", got, timeout=EXTRA_TIMEOUT, search_query=item.name, media_types=["track"], limit=FIND, providers=[provider])  # fmt: skip
+
+        return ask
+
+    asks = [asker("music/artists/top_tracks", TOP, TOP_TIMEOUT, limit=PAGE, **ids)]
+    places = item.sources or ((item.provider, item.item_id),)
+    quick = [(searcher(*where), ()) for where in places if domain(where[0]) == "spotify"]
     for provider, item_id in item.sources:
         where = {"item_id": item_id, "provider_instance_id_or_domain": provider}
         asks.append(asker("music/artists/artist_albums", limit=4 * PAGE, **where))
     # the albums are worth asking for again: a slow service finishes them in the background
-    return [(asks[0], ())] + [(ask, ASK_AGAIN) for ask in asks[1:]]
+    return [(asks[0], ())] + [(ask, ASK_AGAIN) for ask in asks[1:]] + quick
 
 
 def search_one(client, query, types, limit, providers=None):
@@ -285,18 +386,22 @@ def search_order(query):
 class Shelf:
     """The tabs, each with its own stack of pages."""
 
-    def __init__(self, client, clock=time.monotonic, extra=()):
-        self.client, self._clock = client, clock
+    def __init__(self, client, clock=time.monotonic, extra=(), state=None):
+        self.client, self._clock, self._state = client, clock, state
         tabs = [
-            ("Recent", paged(client, "music/recently_played_items", pages=False)),
-            ("Playlists", paged(client, "music/playlists/library_items")),
-            ("Radio", paged(client, "music/radios/library_items")),
-            ("Albums", paged(client, "music/albums/library_items")),
-            ("Artists", paged(client, "music/artists/library_items")),
-            ("Sources", paged(client, "music/browse")),
+            ("Recent", "music/recently_played_items"),
+            ("Playlists", "music/playlists/library_items"),
+            ("Radio", "music/radios/library_items"),
+            ("Albums", "music/albums/library_items"),
+            ("Artists", "music/artists/library_items"),
+            ("Sources", "music/browse"),
         ]
         self.names = [n for n, _ in tabs]
-        self._stacks = [[Page(n, f, clock=clock, empty=EMPTY.get(n, "Nothing here"))] for n, f in tabs]
+        self._stacks = []
+        for name, command in tabs:
+            sorting = Sorting(SORTS[name], state, f"sort_{name.lower()}") if name in SORTS else None
+            fetch = paged(client, command, pages=name != "Recent", sorting=sorting)
+            self._stacks.append([Page(name, fetch, clock=clock, empty=EMPTY.get(name, "Nothing here"), sorting=sorting)])
         for page in extra:
             self.names.append(page.title)
             self._stacks.append([page])
@@ -328,10 +433,10 @@ class Shelf:
         return False
 
     def page_for(self, item):
-        return open_item(self.client, item, self._clock)
+        return open_item(self.client, item, self._clock, self._state)
 
 
-def open_item(client, item, clock=time.monotonic):
+def open_item(client, item, clock=time.monotonic, state=None):
     """The page inside an item, or None when the item is something to play."""
     ids = {"item_id": item.item_id, "provider_instance_id_or_domain": item.provider}
     if item.kind == "folder":
@@ -342,7 +447,8 @@ def open_item(client, item, clock=time.monotonic):
         return Page(item.name, paged(client, "music/playlists/playlist_tracks", **ids), item, clock)
     if item.kind == "artist":
         extras = artist_extras(client, item, ids)
-        return Page(item.name, artist_fetch(client, ids), item, clock, extras=extras, order=lambda _items: ("track", "album"))
+        sorting = Sorting(ARTIST_SORTS, state, "sort_artist")
+        return Page(item.name, artist_fetch(client, ids), item, clock, extras=extras, order=lambda _items: sorting.how[0], sorting=sorting, ranked=True)
     return None
 
 

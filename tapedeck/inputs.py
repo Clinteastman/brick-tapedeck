@@ -3,7 +3,7 @@
 import pygame
 
 # Button numbers for "TRIMUI Brick Pro Controller", from KNULLI's own es_input.cfg.
-PRO = {5: "b", 6: "a", 7: "x", 8: "y", 9: "l1", 10: "r1", 11: "l2", 12: "r2", 13: "select", 14: "start"}
+PRO = {5: "b", 6: "a", 7: "x", 8: "y", 9: "l1", 10: "r1", 11: "l2", 12: "r2", 13: "select", 14: "start", 15: "logo"}
 PLAIN = {n - 1: name for n, name in PRO.items()}
 
 KEYS = {
@@ -21,12 +21,14 @@ KEYS = {
     pygame.K_EQUALS: "r2",
     pygame.K_TAB: "select",
     pygame.K_SPACE: "start",
+    pygame.K_l: "logo",
     pygame.K_ESCAPE: "quit",
 }
 REPEATS = {"up", "down", "left", "right", "l2", "r2"}
 CHORD = ("start", "select")
 FIRST, NEXT = 0.4, 0.11
 STICK = 0.6
+TAP = 0.6  # KNULLI has its own uses for the logo button when it is held with another
 
 
 def button_map(name):
@@ -40,6 +42,7 @@ class Inputs:
         self._map = PRO
         self._hat = set()
         self._stick = set()
+        self._tap = None  # when the logo button went down, if nothing else has since
 
     def open(self):
         pygame.joystick.init()
@@ -57,11 +60,11 @@ class Inputs:
         elif t == pygame.JOYBUTTONDOWN:
             return self._down(self._map.get(event.button), now)
         elif t == pygame.JOYBUTTONUP:
-            return self._up(self._map.get(event.button))
+            return self._up(self._map.get(event.button), now)
         elif t == pygame.KEYDOWN:
             return self._down(KEYS.get(event.key), now)
         elif t == pygame.KEYUP:
-            return self._up(KEYS.get(event.key))
+            return self._up(KEYS.get(event.key), now)
         elif t == pygame.JOYHATMOTION:
             x, y = event.value
             old, self._hat = self._hat, _names(x, -y)
@@ -93,16 +96,22 @@ class Inputs:
         return out
 
     def _down(self, name, now):
+        self._tap = now if name == "logo" and not self._held else None
         if not name:
             return []
         self._held[name] = now + FIRST
+        if name == "logo":
+            return []
         if name in CHORD:
             # these act when let go, so START+SELECT never also mutes or refreshes
             return ["quit"] if all(n in self._held for n in CHORD) else []
         return [name]
 
-    def _up(self, name):
+    def _up(self, name, now):
         held = self._held.pop(name, None) is not None
+        if name == "logo":
+            tapped, self._tap = self._tap is not None and now - self._tap < TAP, None
+            return [name] if held and tapped else []
         return [name] if held and name in CHORD else []
 
     @property

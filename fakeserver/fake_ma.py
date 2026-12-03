@@ -145,6 +145,7 @@ class FakeMA:
         }
         self.lists = {pid: [] for pid in self.players}
         self.stuck = set()  # lists marked as not available
+        self.likes = set()
         self.faults = {"delay": 0.0, "rate_limit": 0, "start_delay": 0.0, "one_stream": True, "partial": 0, "fail": {}, "services_down": set()}
         self.calls = []
         self.speed = speed
@@ -397,7 +398,10 @@ class FakeMA:
 
         part = command.split("/")[1:]
         if part[-1] == "library_items":
-            return cut(LIBRARY[part[0]])
+            field, down = args.get("sort_field"), args.get("sort_direction") == "desc"
+            if field == "year":
+                return cut(sorted(LIBRARY[part[0]], key=lambda m: m["year"], reverse=down))
+            return cut(list(reversed(LIBRARY[part[0]])) if field else LIBRARY[part[0]])
         if part[-1] == "album_tracks":
             return cut([t for t in TRACKS if t["album"]["item_id"] == args["item_id"]])
         if part[-1] == "playlist_tracks":
@@ -419,6 +423,17 @@ class FakeMA:
                 return FOLDERS
             up = {**FOLDERS[0], "name": "..", "path": "root"}
             return [up] + [r for r in RADIOS if r["provider_mappings"][0]["provider_domain"] in args["path"]]
+        if part[-1] in ("item_by_uri", "add_item", "remove_item"):
+            uri = args.get("uri") or args.get("item") or f"library://track/{args.get('library_item_id')}"
+            thing = EVERYTHING[f"library://track/{uri.rsplit('/', 1)[1]}"]
+            if part[-1] == "add_item":
+                self.likes.add(thing["item_id"])
+            elif part[-1] == "remove_item":
+                self.likes.discard(thing["item_id"])
+                return None
+            liked = thing["item_id"] in self.likes
+            maps = [{**m, "in_library": liked} for m in thing["provider_mappings"]]
+            return {**thing, "provider": "library" if liked else "spotify--abc123", "provider_mappings": maps}
         if part[-1] == "search":
             q = args["search_query"].lower()
             found = {k: [m for m in v if q in m["name"].lower()][:limit] for k, v in LIBRARY.items()}
@@ -428,6 +443,8 @@ class FakeMA:
                 return found
             if args["providers"] != ["spotify--abc123"] or "track" not in args["media_types"]:
                 return {}
+            if args["media_types"] == ["track"]:
+                return {"tracks": [t for t in TRACKS if t["artists"][0]["name"].lower() == q][:6]}
             more = {**media("track", 900, f"{q} everywhere"), "provider": "spotify--abc123", "uri": "spotify://track/x900"}
             return {**found, "tracks": found["tracks"] + [more]}
         raise CommandError(12, f"Invalid command: {command}")

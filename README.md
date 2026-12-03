@@ -17,15 +17,20 @@ On the Brick, with the LEDs following the artwork:
 - A queue you can see and change: play next, add, move and remove, or go back to what has played.
 - Carries on with similar music when the queue ends, if you like (Options, Keep playing).
 - Shuffle, repeat, full artist pages, and every music service searched at once.
+- Like Spotify songs, which puts a heart sticker on the tape, and sort your lists.
 - Keeps your place when Music Assistant restarts or the Brick sleeps.
 - Optional: use it away from home through your own Cloudflare Tunnel.
 
 It is a hobby project. It is tested on one TrimUI Brick Pro with KNULLI and Music
 Assistant 2.11. Other devices may need different button numbers (`tapedeck/inputs.py`).
 
-| Browse | Speakers | Options |
+| Browse | Artist | Queue |
 |---|---|---|
-| ![Album list](docs/album.png) | ![Speaker list](docs/speakers.png) | ![Options](docs/options.png) |
+| ![An album](docs/album.png) | ![An artist's songs and albums](docs/artist.png) | ![What has played and what is next](docs/queue.png) |
+
+| Sort | Speakers | Options |
+|---|---|---|
+| ![Ways to sort a list](docs/sort.png) | ![Speaker list](docs/speakers.png) | ![Options](docs/options.png) |
 
 ## Install
 
@@ -89,7 +94,8 @@ BRICK_SSH="ssh root@knulli.local" sh tools/compressor.sh install   # or: undo
 | L2, R2 | Volume | Volume |
 | Up, down | Volume | Move |
 | Left, right | Wind 10 seconds | Change tab, or jump in search results |
-| SELECT | Mute | Menu for a song, or speak on the search screen |
+| SELECT | Mute | Menu for a song, sort the list, or speak on the search screen |
+| Logo (left of the bottom three) | Like a Spotify song | |
 | START | Options and settings | Now playing |
 | START+SELECT | Quit | Quit |
 
@@ -131,7 +137,7 @@ python main.py --fake --play
 ```
 
 Keys: arrows, Enter is A, Backspace is B, X, Y, Q and E are L and R, minus and equals are
-volume, Space is START, Tab is SELECT, Esc quits.
+volume, Space is START, Tab is SELECT, L is the logo button, Esc quits.
 
 ```sh
 python -m pytest

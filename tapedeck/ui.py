@@ -27,6 +27,7 @@ SCALE = 1.0  # the art's own size, which fills the screen's width
 TAPE_AT = (16, 10)
 LEFT, RIGHT = 40, 984
 RULER, FOOT = 612, 742
+LOGO = "logo"
 FONT_DIRS = ("/usr/share/fonts/dejavu", "/usr/share/fonts/truetype/dejavu")
 
 
@@ -122,11 +123,17 @@ class UI:
     def rule(self, y):
         pygame.draw.line(self.screen, LINE, (LEFT, y), (RIGHT, y), 2)
 
+    def _logo(self, x):
+        """The mark on the Brick's menu button."""
+        for dx, dy in ((9, -5), (4, 4), (14, 4)):
+            pygame.draw.circle(self.screen, INK, (x + dx, FOOT + dy), 4, 2)
+        return 18
+
     def hints(self, pairs):
         self.rule(FOOT - 30)
         x = LEFT
         for key, label in pairs:
-            x += self.text(x, FOOT, key, 2, INK) + 12
+            x += (self._logo(x) if key == LOGO else self.text(x, FOOT, key, 2, INK)) + 12
             x += self.text(x, FOOT, label, 2, DIM) + 26
 
     def reel(self, x, y, r, angle, colour):
@@ -165,13 +172,13 @@ class UI:
             getattr(self, "_draw_" + self.app.screen)()
             self._draw_over()
         places = []
-        if self.app.screen == DECK and not self.app.deck.confirm and not self._banner():
+        if self.app.screen == DECK and not (self.app.deck.confirm or self.app.menu or self._banner()):
             places = self._animate(seconds, changed)
         return changed or places
 
     def _signature(self, now):
         a, d = self.app, self.app.deck
-        menu = a.menu and (a.menu.title, a.menu.cursor)
+        menu = a.menu and (a.menu.title, a.menu.cursor, tuple(words for words, _, _ in a.menu.rows))
         base = (menu, a.screen, a.client.state, a.client.refused, d.toast, d.confirm and d.confirm.text, self._local_text())
         if a.screen == DECK:
             n = d.now()
@@ -180,7 +187,7 @@ class UI:
             blink = int(now * 2) % 2 if d.cue else 0
             return base + (
                 n.title, n.artist, n.album, n.year, n.duration, n.state, n.source, p.get("name"), p.get("available"),
-                d.volume(), p.get("volume_muted"), bool(d.cue), blink, cover is not None, d.loaded, tuple(d.badges()),
+                d.volume(), p.get("volume_muted"), bool(d.cue), blink, cover is not None, d.loaded, tuple(d.badges()), bool(d.song()), a.likes.liked(d.song()),
             )  # fmt: skip
         if a.screen == OPTIONS:
             return base + (a.option_cursor, tuple(a.option_rows()), self._mini())
@@ -235,15 +242,18 @@ class UI:
         n, p = d.now(), d.player()
         name = p.get("name", "") if p else "No speaker chosen"
         cover = self.covers.get(n.image_url)
-        label = (n.title, n.artist, n.album, n.year, cover)
+        song = d.song()
+        liked = bool(self.app.likes.liked(song))
+        label = (n.title, n.artist, n.album, n.year, cover, liked)
         if label != self._label:
             self._label = label
             sub = ", ".join(x for x in (n.artist, n.album) if x)
-            self.cassette.set_label(*self._label_args(n.title or "Nothing playing", sub, cover), n.album or n.title, n.year)
+            self.cassette.set_label(*self._label_args(n.title or "Nothing playing", sub, cover), n.album or n.title, n.year, liked)
         self.cassette.draw(self.screen, TAPE_AT, self._progress(n))
         self._panel(n, name, bool(p and p.get("volume_muted")))
         key = "Pause" if n.state == "playing" else "Play"
-        self.hints([("A", key), ("L", "Back"), ("R", "Next"), ("B", "Tapes"), ("Y", "Search"), ("X", "Speakers"), ("START", "Options")])  # fmt: skip
+        like = [(LOGO, "Unlike" if liked else "Like")] if song else []
+        self.hints([("A", key), ("L", "Back"), ("R", "Next"), ("B", "Tapes"), ("Y", "Search"), ("X", "Speakers"), ("START", "Options"), *like])  # fmt: skip
         self._second = None
 
     def _label_args(self, title, sub, cover):
