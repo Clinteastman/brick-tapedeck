@@ -5,6 +5,7 @@ __pycache__/
 journal/
 vendor/
 shots/
+dist/
 token.txt
 cloudflare.txt
 config.json

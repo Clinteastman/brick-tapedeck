@@ -23,15 +23,18 @@ LINK_CHECK = 10.0
 HOME_CHECK = 60.0
 BRICK = "@brick"
 DECK, SHELF, SEARCH, PLAYERS, OPTIONS = "deck", "shelf", "search", "players", "options"
-SETUP = "setup"
+SETUP, EXTRAS = "setup", "extras"
 LIKE = ("Like", None, False)
 TRIAL = 20.0
 
 
 class App:
-    def __init__(self, client, config, state, local=None, clock=time.monotonic, link=None, voice=None, power=None, leds=None):
+    def __init__(self, client, config, state, local=None, clock=time.monotonic, link=None, voice=None, power=None, leds=None, extras=None):
         self.client, self.config, self.state = client, config, state
         self.local = local if local and local.installed else None
+        self._local = local  # for when it is downloaded later
+        self.extras = extras
+        self.extra_cursor = 0
         if self.local and (config["brick_player"] or state.get("brick_player")):
             self.local.start()
         self.link = link
@@ -86,6 +89,7 @@ class App:
         self._find_server()
         self._try_settings()
         self._hear()
+        self._follow_extras()
         if self.leds and self.leds.possible:
             self._light()
         if self.power:
@@ -169,11 +173,11 @@ class App:
         self.menu = Menu(title, rows)
 
     def _like_playing(self):
-        song, name = self.deck.song(), self.deck.now().title
+        song = self.deck.song()
         if song:
-            self._like_row(song, name)[1]()
+            self._like_row(song, self.deck.song_name())[1]()
         else:
-            self.deck.say("Only Spotify songs can be liked." if name else "Nothing is playing.")
+            self.deck.say("Only Spotify songs can be liked." if self.deck.now().title else "Nothing is playing.")
 
     def _open_menu(self, page):
         item, qid = page.current(), self.queue_page.qid
@@ -398,7 +402,33 @@ class App:
             *self._led_row(),
             ("Screen off", SCREEN_WORDS[self.screen_limit()], "While the Brick plays and no button is pressed"),
             ("Settings", "Open", "Music Assistant address, token and away from home"),
+            *self._extras_row(),
         ]
+
+    def _extras_row(self):
+        if not (self.extras and self.extras.possible):
+            return []
+        return [("Extras", "Open", "Music on the Brick, search by voice, away from home")]
+
+    def _follow_extras(self):
+        said = self.extras.poll() if self.extras else None
+        if said:
+            self.deck.say(said)
+            if not self.local and self._local and self._local.installed:
+                self.local = self._local  # so it is on the speaker screen at once
+                home = split_base(self.config["server"]).hostname, self.config["sendspin_port"]
+                self.local.move(*(self.link.audio if self.link else home))  # the server may have changed since the start
+
+    def _on_extras(self, button):
+        rows = len(self.extras.extras)
+        if button in ("up", "down"):
+            self.extra_cursor = (self.extra_cursor + (1 if button == "down" else -1)) % rows
+        elif button == "a":
+            said = self.extras.press(self.extra_cursor)
+            if said:
+                self.deck.say(said)
+        elif button in ("b", "start"):
+            self.show(OPTIONS)
 
     def _led_row(self):
         if not (self.leds and self.leds.possible):
@@ -465,7 +495,7 @@ class App:
         return self.link.picture(url) if self.link else url
 
     def show(self, screen):
-        if screen != self.screen and self.screen not in (PLAYERS, SEARCH, OPTIONS, SETUP):
+        if screen != self.screen and self.screen not in (PLAYERS, SEARCH, OPTIONS, SETUP, EXTRAS):
             self._came_from = self.screen
         self.menu = None
         if self.screen == SETUP and screen != SETUP:
@@ -578,6 +608,9 @@ class App:
         elif name == "Settings":
             if button == "a":
                 self.open_setup()
+        elif name == "Extras":
+            if button == "a":
+                self.show(EXTRAS)
         elif name == "Screen off":
             limits = list(SCREEN_WORDS)
             self.state.set("screen_off", limits[(limits.index(self.screen_limit()) + 1) % len(limits)])

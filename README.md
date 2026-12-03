@@ -36,12 +36,13 @@ Assistant 2.11. Other devices may need different button numbers (`tapedeck/input
 
 You need a TrimUI Brick with KNULLI, and a Music Assistant server on your network.
 
-1. Download this repository as a zip (the green **Code** button) and unzip it.
-2. On your computer open the Brick's shared folder, then `roms/ports`.
-3. Make a folder there called `tapedeck`, and copy these into it: `main.py`, `tapedeck`,
-   `art`, `README.md`, `LICENSE`, `LICENSE-APACHE.txt`, `NOTICE`, and `port/uninstall`.
-4. Copy `port/Tape Deck.sh` into `roms/ports` itself.
-5. Update the game list in KNULLI. **Tape Deck** appears under Ports.
+1. Download the `tape-deck` zip from [Releases](https://github.com/Clinteastman/brick-tapedeck/releases/latest).
+2. Unzip it into `roms/ports` on the Brick (its shared folder, or its card). You should
+   then have `roms/ports/Tape Deck.sh` and `roms/ports/tapedeck`. Windows suggests a new
+   folder to unzip into: take its name off the end, or move those two out of it.
+3. Update the game list in KNULLI. **Tape Deck** appears under Ports.
+
+To update, quit Tape Deck and unzip the new one over the old. Your settings stay.
 
 Then open it and press **START**. The screen shows an address and a code. Open the
 address on your phone or PC, type the code, and fill in your Music Assistant address
@@ -54,21 +55,21 @@ Prefer files? Put the token in `token.txt` and the address in `config.json`:
 { "server": "http://192.168.1.10:8095" }
 ```
 
-### Let the Brick play music itself
+### Extras
 
-Download `sendspin-cli` for Linux ARM64 from
-[Sendspin](https://github.com/Sendspin/sendspin-cpp-cli/releases) (tested with 1.0.1) and
-put it in `tapedeck/vendor` as `sendspin-cli`. On the speaker screen press A on
-**This Brick**, then pair it in Music Assistant with the code it shows.
+Three things need another program. Press **START** for Options, then **Extras**, and press A
+on the ones you want. Tape Deck gets each from its maker and checks it is exactly the tested
+file before keeping it.
 
-### Search by voice
+| Extra | What you get | From |
+|---|---|---|
+| Music on the Brick | The Brick as a speaker. On the speaker screen press A on **This Brick**, then pair it in Music Assistant with the code it shows | [Sendspin](https://github.com/Sendspin/sendspin-cpp-cli) |
+| Search by voice | Press SELECT on the search screen and speak. The sound stays on the Brick and is not kept. Your own artists and albums help it hear names | [Cactus Compute](https://huggingface.co/Cactus-Compute) |
+| Away from home | See [below](#away-from-home) | [cloudflared](https://github.com/cloudflare/cloudflared) |
 
-Download two files from Cactus Compute (Apache 2.0) and put them in `tapedeck/vendor/voice`:
-`cactus` for Linux ARM64
-([engine 4.2.2](https://huggingface.co/Cactus-Compute/cactus/tree/main/releases/4.2.2/linux-arm64))
-and `whistle.cact` ([speech model](https://huggingface.co/Cactus-Compute/whistle)). Then press
-SELECT on the search screen and speak. It all happens on the Brick: the sound is not sent
-anywhere and not kept. Your own artists and albums help it hear names.
+All three are under the Apache License 2.0. No internet on the Brick? Put `sendspin-cli`,
+`cloudflared`, `voice/cactus` and `voice/whistle.cact` in `tapedeck/vendor` yourself.
+The exact versions are in `tapedeck/extras.py`.
 
 ### Less pumping on headphones
 
@@ -101,9 +102,7 @@ BRICK_SSH="ssh root@knulli.local" sh tools/compressor.sh install   # or: undo
 
 ## Away from home
 
-Needs `cloudflared` for Linux ARM64
-([releases](https://github.com/cloudflare/cloudflared/releases)) in `tapedeck/vendor`, and a
-Cloudflare Tunnel with two **TCP** addresses:
+Needs **Away from home** from Extras, and a Cloudflare Tunnel with two **TCP** addresses:
 
 | Address goes to | In Settings |
 |---|---|
@@ -145,6 +144,7 @@ python -m pytest
 
 `tools/deploy.sh` copies it to a Brick over ssh. Set `BRICK_SSH` to your ssh command. Set up an
 ssh key first, or it asks for the password several times.
+`tools/package.py` makes the zip for a release.
 `tools/make_labels.py` draws the worn labels, and `tools/shots.py` makes the pictures.
 
 ## Licence and thanks

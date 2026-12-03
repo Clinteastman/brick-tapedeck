@@ -324,12 +324,19 @@ class Deck:
         out.elapsed = max(0.0, out.elapsed)
         return out
 
-    def song(self):
-        """The address of the Spotify song that is playing, or "" for anything else."""
+    def _song(self):
         q = self.queue() or {}
         item = q.get("current_item") if q.get("active") else None
         media = (item or {}).get("media_item") or {}
-        return (media.get("uri") or "") if media.get("media_type") == "track" and only_spotify(media) else ""
+        return media if media.get("media_type") == "track" and only_spotify(media) else {}
+
+    def song(self):
+        """The address of the Spotify song that is playing, or "" for anything else."""
+        return self._song().get("uri") or ""
+
+    def song_name(self):
+        """The name of that same song. `now` can be a moment ahead or behind."""
+        return self._song().get("name") or "This song"
 
     def reel_speed(self):
         """How the reels turn: 1 is playing, more or less than that is winding, 0 is still."""

@@ -16,6 +16,7 @@ from fakeserver.fake_ma import TOKEN, FakeMA  # noqa: E402
 from tapedeck.app import App  # noqa: E402
 from tapedeck.client import Client  # noqa: E402
 from tapedeck.config import Config, State  # noqa: E402
+from tapedeck.extras import Extras  # noqa: E402
 from tapedeck.ui import H, UI, W  # noqa: E402
 
 
@@ -135,7 +136,13 @@ def main(out):
     s.app.leds = Lights()
     s.press("start", "a", "down", "a")
     s.shot("11b-options")
-    s.app.leds = None
+    s.app.extras = Extras(s.temp.name, machine=lambda: "aarch64")
+    s.shot("11e-options-all")
+    s.app.show("extras")
+    s.press("down")
+    s.shot("11f-extras")
+    s.app.extras = s.app.leds = None
+    s.app.show("options")
     s.press("b")
     s.shot("11c-shuffle-on")
     s.app.open_setup()

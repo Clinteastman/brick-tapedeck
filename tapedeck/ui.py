@@ -13,7 +13,7 @@ import pygame
 
 from . import client as net
 from . import pixelfont, qr
-from .app import BRICK, DECK, OPTIONS, PLAYERS, SEARCH, SETUP, SHELF
+from .app import BRICK, DECK, EXTRAS, OPTIONS, PLAYERS, SEARCH, SETUP, SHELF
 from .cassette import Cassette
 from .covers import Covers
 from .shelf import ACTIONS, ROWS
@@ -191,6 +191,8 @@ class UI:
             )  # fmt: skip
         if a.screen == OPTIONS:
             return base + (a.option_cursor, tuple(a.option_rows()), self._mini())
+        if a.screen == EXTRAS:
+            return base + (a.extra_cursor, tuple(a.extras.rows()), self._mini())
         if a.screen == SETUP:
             s = a.setup
             return base + (s.code, s.status, s.open_now, s.locked, int(now / 5))
@@ -437,18 +439,30 @@ class UI:
         self.text(x + w // 2, y + 39, label, size, AMBER if on else INK, "centre")
 
     def _draw_options(self):
-        self.text(LEFT, 40, "Options", 3, AMBER)
-        pygame.draw.rect(self.screen, AMBER, (LEFT, 58, pixelfont.width("OPTIONS", 3), 4))
+        self._rows("Options", self.app.option_rows(), self.app.option_cursor)
+        self.hints([("A", "Change"), ("B", "Back"), ("X", "Speakers"), ("START+SELECT", "Quit")])
+
+    def _draw_extras(self):
+        x = self.app.extras
+        self._rows("Extras", x.rows(), self.app.extra_cursor)
+        for i, line in enumerate(("Each comes straight from its maker, and is checked before it is kept.", "The Brick needs the internet for this.")):
+            self.text(LEFT + 44, 420 + i * 28, line, 2, DIM)
+        can = x.can(self.app.extra_cursor)
+        self.hints([*([("A", can)] if can else []), ("B", "Back")])
+
+    def _rows(self, title, rows, cursor):
+        self.text(LEFT, 40, title, 3, AMBER)
+        pygame.draw.rect(self.screen, AMBER, (LEFT, 58, pixelfont.width(title.upper(), 3), 4))
         self.rule(74)
-        for i, (name, value, what) in enumerate(self.app.option_rows()):
-            on, y = i == self.app.option_cursor, 112 + i * 90
+        step = 90 if len(rows) < 7 else 78
+        for i, (name, value, what) in enumerate(rows):
+            on, y = i == cursor, 112 + i * step
             if on:
                 self.text(LEFT, y, ">", 4, AMBER)
             self.text(LEFT + 44, y, name, 4, AMBER if on else INK)
             self.text(RIGHT, y, value, 4, DIM if value in ("Off", "Open", "Never") else AMBER, "right")
             self.text(LEFT + 44, y + 36, what, 2, DIM)
         self._mini_bar()
-        self.hints([("A", "Change"), ("B", "Back"), ("X", "Speakers"), ("START+SELECT", "Quit")])
 
     def _draw_setup(self):
         s = self.app.setup

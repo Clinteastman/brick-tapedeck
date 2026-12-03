@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE))
 from tapedeck.app import App  # noqa: E402
 from tapedeck.client import Client  # noqa: E402
 from tapedeck.config import Config, State  # noqa: E402
+from tapedeck.extras import Extras  # noqa: E402
 from tapedeck.inputs import Inputs  # noqa: E402
 from tapedeck.leds import Leds  # noqa: E402
 from tapedeck.link import Link  # noqa: E402
@@ -63,7 +64,7 @@ def main():
     shown = app = None
     lights_back = True
     try:
-        app = App(client, config, state, local, link=link, voice=Voice(HERE), power=None if opts.fake else Power(), leds=None if opts.fake else Leds())
+        app = App(client, config, state, local, link=link, voice=Voice(HERE), power=None if opts.fake else Power(), leds=None if opts.fake else Leds(), extras=None if opts.fake else Extras(HERE))
         ui = UI(app, screen, HERE / "art")
         inputs = Inputs()
         inputs.open()
@@ -109,6 +110,8 @@ def main():
             if app.leds:
                 lights_back = app.leds.close()
             app.setup.close()
+            if app.extras:
+                app.extras.close()
             app.voice.close()
             app.unmute()
         if link:
