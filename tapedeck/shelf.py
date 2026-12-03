@@ -2,19 +2,20 @@
 
 import time
 
-from .errors import friendly
+from .errors import OFFLINE, TIMEOUT, friendly, is_rate_limit
 from .media import Item, domain, flatten_search, make_items
 
 PAGE = 50
 NEAR_END = 10
 STALE = 300.0
 SEARCH_LIMIT = 20
-FIND = 25
+FIND = 10  # one request to Spotify, which only allows a personal app so many searches a day
+FIND_AFTER = 1.5  # top songs the server remembers come sooner than this
+REST = 900.0  # no quick searches for a while when they are not quick
 PLAYLIST_LIMIT = 10
 SLOW = 6.0  # the server gives up on a slow source at 8 seconds, then finishes it in the background
-ASK_AGAIN = (8.0, 15.0, 30.0)
-EXTRA_TIMEOUT = 25.0
-TOP_TIMEOUT = 90.0  # Spotify can keep top songs waiting for a minute
+ASK_AGAIN = (15.0, 30.0)
+EXTRA_TIMEOUT = 90.0  # Spotify can keep a list waiting for a minute. Asking twice would only make it slower
 TOP, OTHER, FOUND = range(3)  # an artist's songs: the popular ones, then the rest, then ones found by a search
 JUMP = 8
 LAST = {"internet_archive"}  # lots of home recordings, so below the other sources
@@ -63,9 +64,9 @@ class Sorting:
 class Page:
     """A list. `fetch(offset, done)` asks for more; done(items, has_more, error).
 
-    `extras` are slower things to ask for once the list is showing, as (ask, again)
-    pairs. What they find is added without moving the cursor. An answer that took so
-    long that the server gave up is asked for again after each wait in `again`.
+    `extras` are slower things to ask for once the list is showing, as (ask, again, after).
+    What they find is added without moving the cursor. An answer that took so long
+    that the server gave up is asked for again after each wait in `again`.
     `order(items)` says which kinds come first, and `match(item)` how well one fits.
     `sorting` is how it can be sorted: by the server, or here when it is `ranked`.
     """
@@ -158,7 +159,7 @@ class Page:
                     self._add([])
                 self._settled()
                 self.cursor = min(self.cursor, max(0, len(self.items) - 1))
-                self._waiting = [(self._clock(), ask, again) for ask, again in self._extras]
+                self._waiting = [(self._clock() + after, ask, again) for ask, again, after in self._extras]
             else:
                 if self.sorting:  # a song played since the last part can move what is in this one
                     here = {i.uri for i in self.items}
@@ -189,7 +190,8 @@ class Page:
                 return
             now = self._clock()
             self._asking -= 1
-            if again and now - began >= SLOW:
+            told_no = error and (error.code == TIMEOUT or is_rate_limit(error))
+            if again and now - began >= SLOW and not told_no:
                 self._waiting.append((now + again[0], ask, again[1:]))
             elif error:
                 self.note = friendly(error)
@@ -261,6 +263,27 @@ def paged(client, command, pages=True, sorting=None, **args):
     return fetch
 
 
+class Rest:
+    """Lets one quick search go at a time, and none for a while once Spotify is limiting them."""
+
+    def __init__(self):
+        self._until = None
+        self._began = None
+
+    def begin(self, now):
+        """True when one may start now."""
+        if self._began is not None or (self._until is not None and now < self._until):
+            return False
+        self._began = now
+        return True
+
+    def end(self, now, error):
+        slow = now - self._began >= SLOW
+        self._began = None
+        if (slow or error) and not (error and error.code == OFFLINE):
+            self._until = now + REST
+
+
 def artist_fetch(client, ids):
     """An artist's songs, then their albums. Either may be empty.
 
@@ -268,6 +291,10 @@ def artist_fetch(client, ids):
     """
 
     def fetch(_offset, done):
+        if domain(ids["provider_instance_id_or_domain"]) == "spotify":
+            done([], 0, False, None)  # it gives no songs here, and its albums can be slow
+            return
+
         def got_albums(albums, error):
             def got_tracks(tracks, problem):
                 raw = (tracks or []) + (albums or [])
@@ -285,39 +312,53 @@ def _by_artist(raw, item_id):
     return any(isinstance(a, dict) and str(a.get("item_id")) == item_id for a in artists or [])
 
 
-def artist_extras(client, item, ids):
+def artist_extras(client, item, ids, clock, rest):
     """The artist's top songs, and every album their music services have.
 
     Spotify's top songs can be very slow, so a quick search shows some songs meanwhile.
     """
+    top = {"asked": 0, "here": False}
 
-    def asker(command, level=OTHER, timeout=EXTRA_TIMEOUT, **args):
+    def asker(command, level=OTHER, **args):
         def ask(done):
+            mine = None
+            if level == TOP:
+                mine = top["asked"] = top["asked"] + 1
+                top["here"] = False
+
             def got(result, error):
+                if mine == top["asked"] and result:
+                    top["here"] = True
                 done([] if error else make_items(result), error, level=level)
 
-            client.read(command, got, timeout=timeout, **args)
+            client.read(command, got, timeout=EXTRA_TIMEOUT, **args)
 
         return ask
 
     def searcher(provider, item_id):
         def ask(done):
-            def got(result, _error):  # only for show until the top songs come
+            if top["here"] or not rest.begin(clock()):
+                done([], None)
+                return
+
+            def got(result, error):  # only for show until the top songs come
+                rest.end(clock(), error)
                 raw = (result or {}).get("tracks") or []
                 done(make_items([d for d in raw if _by_artist(d, item_id)]), None, level=FOUND)
 
-            client.read("music/search", got, timeout=EXTRA_TIMEOUT, search_query=item.name, media_types=["track"], limit=FIND, providers=[provider])  # fmt: skip
+            # not `read`, which sends it again when Spotify says no
+            client.call("music/search", got, timeout=EXTRA_TIMEOUT, search_query=item.name, media_types=["track"], limit=FIND, providers=[provider])  # fmt: skip
 
         return ask
 
-    asks = [asker("music/artists/top_tracks", TOP, TOP_TIMEOUT, limit=PAGE, **ids)]
-    places = item.sources or ((item.provider, item.item_id),)
-    quick = [(searcher(*where), ()) for where in places if domain(where[0]) == "spotify"]
-    for provider, item_id in item.sources:
+    places = item.sources or (((item.provider, item.item_id),) if domain(item.provider) == "spotify" else ())
+    out = [(asker("music/artists/top_tracks", TOP, limit=PAGE, **ids), (), 0)]
+    for provider, item_id in places:
         where = {"item_id": item_id, "provider_instance_id_or_domain": provider}
-        asks.append(asker("music/artists/artist_albums", limit=4 * PAGE, **where))
-    # the albums are worth asking for again: a slow service finishes them in the background
-    return [(asks[0], ())] + [(ask, ASK_AGAIN) for ask in asks[1:]] + quick
+        # worth asking for again: a slow service finishes them in the background
+        out.append((asker("music/artists/artist_albums", limit=4 * PAGE, **where), ASK_AGAIN, 0))
+    out += [(searcher(*where), (), FIND_AFTER) for where in places if domain(where[0]) == "spotify"]
+    return out
 
 
 def search_one(client, query, types, limit, providers=None):
@@ -360,7 +401,7 @@ def search_extras(client, query):
 
         client.read("providers", got, provider_type="music")
 
-    return [(sources, ())]
+    return [(sources, (), 0)]
 
 
 def _words(text):
@@ -387,7 +428,7 @@ class Shelf:
     """The tabs, each with its own stack of pages."""
 
     def __init__(self, client, clock=time.monotonic, extra=(), state=None):
-        self.client, self._clock, self._state = client, clock, state
+        self.client, self._clock, self._state, self._rest = client, clock, state, Rest()
         tabs = [
             ("Recent", "music/recently_played_items"),
             ("Playlists", "music/playlists/library_items"),
@@ -433,10 +474,10 @@ class Shelf:
         return False
 
     def page_for(self, item):
-        return open_item(self.client, item, self._clock, self._state)
+        return open_item(self.client, item, self._clock, self._state, self._rest)
 
 
-def open_item(client, item, clock=time.monotonic, state=None):
+def open_item(client, item, clock=time.monotonic, state=None, rest=None):
     """The page inside an item, or None when the item is something to play."""
     ids = {"item_id": item.item_id, "provider_instance_id_or_domain": item.provider}
     if item.kind == "folder":
@@ -446,7 +487,7 @@ def open_item(client, item, clock=time.monotonic, state=None):
     if item.kind == "playlist":
         return Page(item.name, paged(client, "music/playlists/playlist_tracks", **ids), item, clock)
     if item.kind == "artist":
-        extras = artist_extras(client, item, ids)
+        extras = artist_extras(client, item, ids, clock, rest or Rest())
         sorting = Sorting(ARTIST_SORTS, state, "sort_artist")
         return Page(item.name, artist_fetch(client, ids), item, clock, extras=extras, order=lambda _items: sorting.how[0], sorting=sorting, ranked=True)
     return None

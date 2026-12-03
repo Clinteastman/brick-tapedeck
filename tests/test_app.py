@@ -574,6 +574,8 @@ def test_a_slow_list_of_albums_is_asked_for_again():
         def read(self, command, done, **args):
             asked.append((command, done, args))
 
+        call = read
+
     item = Item("Pixies", kind="artist", uri="library://artist/1", item_id="1", provider="library", sources=(("spotify--x", "p"),))
     now = [0.0]
     page = shelf.open_item(Client(), item, clock=lambda: now[0])
@@ -581,14 +583,15 @@ def test_a_slow_list_of_albums_is_asked_for_again():
     for _ in range(2):  # nothing saved in the library
         asked.pop(0)[1]([], None)
     page.tick()
-    top, albums, songs = asked
-    songs[1]({}, None)
+    top, albums = asked
     asked.clear()
     top[1](None, net.MAError(25, "slow down"))
-    now[0] = 26.0
-    albums[1](None, net.MAError(net.TIMEOUT))
+    now[0] = 8.0
+    albums[1]([], None)
+    page.tick()
+    asked.pop()[1]({}, None)  # the quick search
     assert page.looking
-    now[0] = 26.0 + shelf.ASK_AGAIN[0]
+    now[0] = 8.0 + shelf.ASK_AGAIN[0]
     page.tick()
     again = asked.pop()
     assert again[2]["provider_instance_id_or_domain"] == "spotify--x"
@@ -740,7 +743,7 @@ def test_a_slow_service_is_asked_again_and_adds_what_was_missing():
 
     now, asked = [0.0], []
     song, radio, late = Item("Low Tide", uri="a"), Item("R", kind="radio", uri="b"), Item("Two", uri="c")
-    page = Page("t", lambda _o, done: done([song, radio], 2, False, None), clock=lambda: now[0], extras=[(asked.append, ASK_AGAIN)])
+    page = Page("t", lambda _o, done: done([song, radio], 2, False, None), clock=lambda: now[0], extras=[(asked.append, ASK_AGAIN, 0)])
     page.open()
     page.move(1)
     page.tick()
@@ -799,7 +802,7 @@ def test_a_service_that_stays_slow_is_not_asked_for_ever():
     from tapedeck.shelf import ASK_AGAIN, Page
 
     now, asked, count = [0.0], [], 0
-    page = Page("t", lambda _o, done: done([], 0, False, None), clock=lambda: now[0], extras=[(asked.append, ASK_AGAIN)])
+    page = Page("t", lambda _o, done: done([], 0, False, None), clock=lambda: now[0], extras=[(asked.append, ASK_AGAIN, 0)])
     page.open()
     while page.looking and count < 20:
         page.tick()
@@ -1385,8 +1388,8 @@ def test_a_speaker_out_of_touch_says_so_and_says_when_it_is_back(rig):
 # songs on an artist's page, and sorting
 
 
-def artist_page(sources=(("spotify--x", "p"),), state=None, albums=(), tracks=()):
-    """An artist's page with nothing slow answered yet, and what it asks for."""
+def artist_page(sources=(("spotify--x", "p"),), state=None, albums=(), tracks=(), clock=None, rest=None, later=2.0):
+    """An artist's page with nothing slow answered yet, and what it asks for by then."""
     from tapedeck import shelf
     from tapedeck.media import Item
 
@@ -1396,11 +1399,16 @@ def artist_page(sources=(("spotify--x", "p"),), state=None, albums=(), tracks=()
         def read(self, command, done, **args):
             asked[command.split("/")[-1]] = (done, args)
 
+        call = read
+
     item = Item("Pixies", kind="artist", uri="library://artist/1", item_id="1", provider="library", sources=sources)
-    page = shelf.open_item(Client(), item, clock=lambda: 0.0, state=state)
+    clock = clock or [0.0]
+    page = shelf.open_item(Client(), item, clock=lambda: clock[0], state=state, rest=rest)
     page.open()
     asked["artist_albums"][0](list(albums), None)
     asked["artist_tracks"][0](list(tracks), None)
+    page.tick()
+    clock[0] += later
     page.tick()
     return page, asked
 
@@ -1428,11 +1436,104 @@ def test_found_songs_show_while_top_songs_are_slow_then_the_popular_ones_go_firs
     assert [i.uri for i in page.items if i.name == "Hey"] == ["library://track/1"]
 
 
-def test_top_songs_that_come_first_are_not_moved_by_the_search():
-    page, asked = artist_page()
+def test_no_quick_search_when_the_top_songs_are_remembered():
+    clock = [0.0]
+    page, asked = artist_page(clock=clock, later=0.5)
+    assert "search" not in asked
     asked["top_tracks"][0]([song("Where"), song("Hey")], None)
-    asked["search"][0]({"tracks": [song("Hey"), song("Tame"), song("Where")]}, None)
-    assert shown(page) == ["Where", "Hey", "Tame"]
+    clock[0] = 5.0
+    page.tick()
+    assert "search" not in asked and shown(page) == ["Where", "Hey"]
+
+
+def test_a_quick_search_asks_spotify_once_and_rests_when_it_is_not_quick():
+    from tapedeck.shelf import REST, Rest
+
+    clock, rest = [0.0], Rest()
+    _, asked = artist_page(clock=clock, rest=rest)
+    assert asked["search"][1]["limit"] <= 10  # Spotify gives ten at a time
+    clock[0] += 8.0
+    asked["search"][0]({}, None)
+    _, asked = artist_page(clock=clock, rest=rest)
+    assert "search" not in asked
+    clock[0] += REST
+    _, asked = artist_page(clock=clock, rest=rest)
+    assert "search" in asked
+
+
+def test_one_quick_search_at_a_time():
+    from tapedeck.shelf import Rest
+
+    clock, rest = [0.0], Rest()
+    _, first = artist_page(clock=clock, rest=rest)
+    _, second = artist_page(clock=clock, rest=rest)
+    assert "search" in first and "search" not in second
+    first["search"][0]({}, None)
+    assert "search" in artist_page(clock=clock, rest=rest)[1]
+
+
+@pytest.mark.parametrize("error, rests", [(net.MAError(25, "slow down"), True), (net.MAError(net.OFFLINE), False)])
+def test_a_refused_quick_search_rests_but_lost_wifi_does_not(error, rests):
+    from tapedeck.shelf import Rest
+
+    clock, rest = [0.0], Rest()
+    _, asked = artist_page(clock=clock, rest=rest)
+    clock[0] += 7.0
+    asked["search"][0](None, error)
+    assert ("search" not in artist_page(clock=clock, rest=rest)[1]) == rests
+
+
+def test_top_songs_are_waited_for_again_after_a_refresh():
+    clock = [0.0]
+    page, asked = artist_page(clock=clock, later=0.5)
+    old = asked["top_tracks"][0]
+    old([song("Where")], None)
+    page.refresh()
+    asked["artist_albums"][0]([], None)
+    asked["artist_tracks"][0]([], None)
+    page.tick()
+    old([song("Where")], None)  # late, from before
+    clock[0] += 2.0
+    page.tick()
+    assert "search" in asked
+
+
+@pytest.mark.parametrize("error", [net.MAError(net.TIMEOUT), net.MAError(25, "slow down")])
+def test_a_list_that_never_came_is_not_asked_for_twice(error):
+    from tapedeck import shelf
+
+    clock = [0.0]
+    page, asked = artist_page(clock=clock)
+    asked["search"][0]({}, None)
+    asked["top_tracks"][0]([], None)
+    clock[0] = 91.0
+    asked.pop("artist_albums")[0](None, error)
+    assert not page.looking and page.note
+    clock[0] += sum(shelf.ASK_AGAIN)
+    page.tick()
+    assert "artist_albums" not in asked
+
+
+def test_an_artist_who_is_not_saved_shows_at_once():
+    from tapedeck import shelf
+    from tapedeck.media import Item
+
+    asked = []
+
+    class Client:
+        def read(self, command, done, **args):
+            asked.append((command, args))
+
+    item = Item("Pixies", kind="artist", uri="spotify--x://artist/p", item_id="p", provider="spotify--x")
+    page = shelf.open_item(Client(), item, clock=lambda: 0.0)
+    page.open()
+    assert [i.kind for i in page.items] == ["play_all", "shuffle_all"] and not page.loading
+    page.tick()
+    assert [c for c, _ in asked] == ["music/artists/top_tracks", "music/artists/artist_albums"]
+    asked.clear()
+    page = shelf.open_item(Client(), Item("Pixies", kind="artist", uri="ytmusic--y://artist/p", item_id="p", provider="ytmusic--y"), clock=lambda: 0.0)
+    page.open()
+    assert page.loading and [c for c, _ in asked] == ["music/artists/artist_albums"]  # then its songs
 
 
 def test_a_chosen_song_stays_chosen_when_the_popular_ones_arrive():
@@ -1453,7 +1554,7 @@ def test_a_quick_search_that_fails_says_nothing_and_only_spotify_is_searched():
 
 def test_slow_top_songs_are_waited_for():
     _, asked = artist_page()
-    assert asked["top_tracks"][1]["timeout"] >= 60
+    assert asked["top_tracks"][1]["timeout"] >= 60 and asked["artist_albums"][1]["timeout"] >= 60
 
 
 def test_an_artists_albums_can_be_sorted_and_put_back(tmp_path):
