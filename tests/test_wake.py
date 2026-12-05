@@ -87,3 +87,50 @@ def test_a_command_waiting_for_an_answer_at_sleep_is_let_go(rig):
 def test_place_is_saved_while_playing(rig):
     rig.play("den", ALBUM)
     rig.until(lambda: "den" in (State(rig.folder).get("spots") or {}))
+
+
+def test_a_wake_is_told_once_and_logged(rig, capsys):
+    sleep_for(rig, 600)
+    assert rig.app.check_wake() is True and rig.app.check_wake() is False
+    rig.app.tick()
+    rig.press("y")
+    out = capsys.readouterr().out
+    assert "woke after 600 s asleep" in out and "after waking: y on deck" in out and "after waking: (" in out
+
+
+def test_presses_long_after_a_wake_are_not_logged(rig, capsys):
+    rig.press("y")
+    assert "after waking" not in capsys.readouterr().out
+
+
+def test_the_main_loop_drops_presses_held_over_a_sleep():
+    import inspect
+
+    import main
+
+    loop = inspect.getsource(main)
+    assert "if app.check_wake():" in loop and "events = []" in loop and "inputs.reset()" in loop
+    assert loop.index("events = pygame.event.get()") < loop.index("if app.check_wake():") < loop.index("for event in events:")
+
+
+def test_a_dark_screen_comes_back_when_the_brick_wakes(rig):
+    from test_app import FakePower
+
+    rig.app.power = FakePower()
+    rig.app.power.dark = True
+    sleep_for(rig, 600)
+    rig.app.check_wake()
+    assert not rig.app.power.dark
+
+
+def test_after_a_wake_no_button_is_left_held():
+    import pygame
+
+    from tapedeck.inputs import Inputs
+
+    i = Inputs()
+    i.feed(pygame.event.Event(pygame.JOYHATMOTION, value=(0, 1)), 0)  # up, let go while it slept
+    i._held["start"] = 0
+    i.reset()
+    assert not i.holding
+    assert i.feed(pygame.event.Event(pygame.JOYHATMOTION, value=(0, 1)), 1) == ["up"]

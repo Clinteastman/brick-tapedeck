@@ -724,7 +724,78 @@ def test_search_shows_the_library_then_every_service(rig):
     sent = [(a.get("providers"), "playlist" in a["media_types"]) for a in rig.server.commands("music/search")]
     assert sent[0] == (["library"], True)
     each = (["spotify--abc123"], ["radiobrowser--abc123"])
-    assert sorted(sent[1:]) == sorted((n, playlists) for n in each for playlists in (False, True))
+    # Spotify playlists go through Spotify's shared allowance, so only when asked for
+    assert sorted(sent[1:]) == sorted([*((n, False) for n in each), (["radiobrowser--abc123"], True)])
+    assert len(s.page.held) == 1
+    rig.app._open_menu(s.page)  # SELECT on the results
+    words = [r[0] for r in rig.app.menu.rows]
+    assert "Find playlists on Spotify too" in words
+    for _ in range(words.index("Find playlists on Spotify too")):
+        rig.press("down")
+    rig.press("a")
+    rig.until(lambda: len(rig.server.commands("music/search")) == len(sent) + 1 and not s.page.looking)
+    last = rig.server.commands("music/search")[-1]
+    assert last["providers"] == ["spotify--abc123"] and last["media_types"] == ["playlist"] and not s.page.held
+    s.page.refresh()  # the same list, filled again
+    rig.until(lambda: s.page.held and not s.page.loading)
+
+
+def test_spotify_playlists_are_sent_once_waited_for_and_asked_again_when_slow():
+    from tapedeck import shelf
+
+    now, asked, held = [0.0], [], []
+
+    class Client:
+        def read(self, command, done, **args):
+            if command == "providers":
+                done([{"instance_id": "spotify--x", "type": "music", "supported_features": ["search"]}], None)
+            else:
+                asked.append(("read", args, done))
+
+        def call(self, command, done, **args):
+            asked.append(("call", args, done))
+
+    page = shelf.Page("t", lambda _o, done: done([], 0, False, None), clock=lambda: now[0], extras=shelf.search_extras(Client(), "q", held))
+    page.held = held
+    page.open()
+    page.tick()
+    page.tick()
+    assert [a["media_types"] for _, a, _ in asked] == [shelf.SEARCH_TYPES] and len(page.held) == 1
+    page.ask_held()
+    page.tick()
+    how, args, done = asked[-1]
+    assert how == "call" and args["media_types"] == ["playlist"] and args["timeout"] >= 60
+    now[0] += 9  # the server gave up on it, and finishes it meanwhile
+    done({}, None)
+    now[0] += shelf.LATE[0]
+    page.tick()
+    assert asked[-1][1]["media_types"] == ["playlist"] and len(asked) == 3
+
+
+def test_a_new_load_starts_its_own_wait():
+    from tapedeck.shelf import STALE, WAITED, Page
+
+    now, answers = [0.0], []
+    page = Page("t", lambda _o, done: answers.append(done), clock=lambda: now[0])
+    page.open()
+    assert not page.waited
+    answers.pop()([], 0, False, None)  # done while nobody looked
+    now[0] += STALE + WAITED
+    page.open()
+    assert page.loading and not page.waited
+
+
+def test_a_long_wait_is_said_and_top_songs_are_not_sent_again(rig):
+    from tapedeck.shelf import WAITED, Page
+
+    now = [0.0]
+    page = Page("t", lambda _o, _done: None, clock=lambda: now[0])
+    page.open()
+    assert page.loading and not page.waited
+    now[0] += WAITED
+    assert page.waited
+    _, asked = artist_page()
+    assert asked["top_tracks"][1].get("sent_by") == "call"
 
 
 def test_search_still_works_when_the_services_are_not_listed(rig):
@@ -1385,6 +1456,38 @@ def test_a_speaker_out_of_touch_says_so_and_says_when_it_is_back(rig):
     assert not rig.deck.out_of_touch
 
 
+def test_a_speaker_back_without_a_word_is_seen_by_asking_again(rig, monkeypatch):
+    """Music Assistant can say a speaker is lost, then mark it back and not say so."""
+    monkeypatch.setattr("tapedeck.deck.RECHECK", 0.2)
+    rig.play("den", ALBUM)
+    with rig.server._lock:
+        rig.server.players["den"]["available"] = False
+        rig.server._event("player_updated", "den", dict(rig.server.players["den"]))
+        rig.server.calls.clear()
+    rig.until(lambda: rig.deck.out_of_touch)
+    rig.press("a")
+    with rig.server._lock:
+        rig.server.players["den"]["available"] = True  # and no event
+    rig.until(lambda: not rig.deck.out_of_touch, 3.0)
+    assert rig.deck.toast == "Den is back."
+    asked = [c for c, _ in rig.server.calls if c == "players/all"]
+    rig.run(0.6)
+    assert [c for c, _ in rig.server.calls if c == "players/all"] == asked  # stops asking once it is back
+
+
+def test_a_speaker_still_out_of_touch_is_asked_about_now_and_then_not_all_the_time(rig, monkeypatch):
+    monkeypatch.setattr("tapedeck.deck.RECHECK", 0.2)
+    rig.play("den", ALBUM)
+    with rig.server._lock:
+        rig.server.players["den"]["available"] = False
+        rig.server._event("player_updated", "den", dict(rig.server.players["den"]))
+        rig.server.calls.clear()
+    rig.until(lambda: rig.deck.out_of_touch)
+    rig.run(1.1)
+    asked = len([c for c, _ in rig.server.calls if c == "players/all"])
+    assert 2 <= asked <= 6 and rig.deck.out_of_touch
+
+
 # songs on an artist's page, and sorting
 
 
@@ -1399,7 +1502,8 @@ def artist_page(sources=(("spotify--x", "p"),), state=None, albums=(), tracks=()
         def read(self, command, done, **args):
             asked[command.split("/")[-1]] = (done, args)
 
-        call = read
+        def call(self, command, done, **args):  # sent once: not again when Spotify says no
+            asked[command.split("/")[-1]] = (done, {**args, "sent_by": "call"})
 
     item = Item("Pixies", kind="artist", uri="library://artist/1", item_id="1", provider="library", sources=sources)
     clock = clock or [0.0]
@@ -1523,6 +1627,8 @@ def test_an_artist_who_is_not_saved_shows_at_once():
     class Client:
         def read(self, command, done, **args):
             asked.append((command, args))
+
+        call = read
 
     item = Item("Pixies", kind="artist", uri="spotify--x://artist/p", item_id="p", provider="spotify--x")
     page = shelf.open_item(Client(), item, clock=lambda: 0.0)

@@ -77,7 +77,11 @@ def main():
 
         while not app.quit:
             now = time.monotonic()
-            for event in pygame.event.get():
+            events = pygame.event.get()
+            if app.check_wake():
+                events = []  # pressed before the sleep, or as it woke: not meant for now
+                inputs.reset()
+            for event in events:
                 for button in inputs.feed(event, now):
                     app.press(button)
             view = (app.screen, app.deck.confirm, app.deck.selected)

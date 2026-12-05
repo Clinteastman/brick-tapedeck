@@ -25,6 +25,7 @@ LINE_UP_WAIT = 10.0  # for the song to be seen playing before more is put behind
 LOADING = 6.0  # how long a Denon may take to start a song
 REPEATS = {"off": "Off", "all": "All", "one": "One song"}
 PLAYER_TYPES = ("player", "stereo_pair", "multi_channel", "group")
+RECHECK = 10.0  # how often to ask again about a lost speaker: Music Assistant can mark it back without saying so
 
 
 @dataclass
@@ -129,6 +130,7 @@ class Deck:
         self._left = (None, None)
         self._went = None
         self._lost = None  # a speaker that was told to be out of touch
+        self._recheck = None  # when to ask again about the chosen speaker, while it is out of touch
         self._heading = None  # the song that next and previous are on their way to
         self._behind = {}  # for each list, the songs to put behind the one just asked for
         self.list_changes = 0
@@ -149,7 +151,7 @@ class Deck:
         self._behind = {}
         self.cue = self._seek = self._volume = self.confirm = None
         self._got = {"players": False, "queues": False}
-        self._load_due = None
+        self._load_due = self._recheck = None
         if state == net.READY:
             self.queues, self._anchors = {}, {}
             self.rescue.reconnected()
@@ -204,6 +206,25 @@ class Deck:
             self.list_changes += 1
         elif event == "queue_time_updated" and isinstance(data, (int, float)):
             self._anchor(object_id, float(data))
+
+    def _ask_again(self, now):
+        """While the chosen speaker is out of touch, ask about it now and then."""
+        if not (self.out_of_touch and self.loaded and self.client.state == net.READY):
+            self._recheck = None
+        elif self._recheck is None:
+            self._recheck = now + RECHECK
+        elif now >= self._recheck:
+            self._recheck = float("inf")  # one question at a time
+            self.client.call("players/all", self._asked_again)
+
+    def _asked_again(self, result, error):
+        if self._recheck is not None:
+            self._recheck = self._clock() + RECHECK
+        if error or not isinstance(result, list):
+            return
+        for p in result:
+            if isinstance(p, dict) and p.get("player_id") == self.selected:
+                self._event("player_updated", self.selected, p)
 
     def _store_queue(self, q):
         qid = q["queue_id"]
@@ -815,6 +836,7 @@ class Deck:
             self.toast = ""
         if self._load_due and now >= self._load_due:
             self._load()
+        self._ask_again(now)
         if self._seek and now >= self._seek[1]:
             target, self._seek = int(self._seek[0]), None
             if self._usable() and not self.rescue.busy(self.queue_id()):

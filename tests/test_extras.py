@@ -147,6 +147,13 @@ def test_the_screen(rig, tmp_path):
         on, client_id = False, "brick"
         installed = property(lambda self: (tmp_path / "x/vendor/tool").exists())
         where = None
+        output, outputs = "", []
+
+        def look(self):
+            pass
+
+        def output_here(self):
+            return True
 
         def move(self, *where):
             self.where = where

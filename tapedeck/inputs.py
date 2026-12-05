@@ -122,6 +122,10 @@ class Inputs:
         """Stop repeats, for when the screen changes under a held button."""
         self._held = {n: due for n, due in self._held.items() if n in CHORD}
 
+    def reset(self):
+        """Nothing is held, for after a sleep whose button-ups were not seen."""
+        self._held, self._hat, self._stick, self._tap = {}, set(), set(), None
+
 
 def _names(x, y):
     out = set()

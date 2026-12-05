@@ -4,6 +4,7 @@ It only runs after someone turns on "This Brick" on the speaker screen. Pairing
 is done by a person in Music Assistant: this only shows the code.
 """
 
+import json
 import os
 import queue
 import subprocess
@@ -18,6 +19,10 @@ SOCKET = "/tmp/tapedeck-player.sock"
 FIRST_VOLUME = "30"
 READY = "Ready."
 STOP_WAIT = 3.0
+LOOK_EVERY = 5  # status polls between looks at the sound outputs, while one is chosen
+RETRIES = 3  # starts again on a chosen output that is still there, before it gives up
+SETTLED = 10  # status polls after which a player has run long enough to be given its tries back
+DEFAULT = ""  # wherever PipeWire sends it, as before there was a choice
 
 
 def parse_status(text):
@@ -45,6 +50,22 @@ def describe(status):
     return READY
 
 
+def outputs_in(dump):
+    """[(name, label)] for each sound output in pw-dump's JSON."""
+    try:
+        items = json.loads(dump)
+    except (TypeError, ValueError):
+        return []
+    out = []
+    for item in items if isinstance(items, list) else []:
+        item = item if isinstance(item, dict) else {}
+        props = (item.get("info") or {}).get("props") or {}
+        name = props.get("node.name")
+        if item.get("type") == "PipeWire:Interface:Node" and props.get("media.class") == "Audio/Sink" and name:
+            out.append((str(name), str(props.get("node.description") or props.get("node.nick") or name)))
+    return out
+
+
 class LocalPlayer:
     def __init__(self, folder, config, run=subprocess.Popen, ask=subprocess.run):
         self.folder = Path(folder)
@@ -61,6 +82,11 @@ class LocalPlayer:
         self._stop = threading.Event()
         self._text = ""
         self.client_id = ""
+        self.output = DEFAULT  # the one chosen: a PipeWire sink's name
+        self.outputs = None  # [(name, label)] as last seen, None before the first look
+        self._using = DEFAULT  # the one the running player was started with
+        self._looking = False
+        self._retries = 0  # starts again on a chosen output that blinked
         self.where = (split_base(config["server"]).hostname, config["sendspin_port"])
 
     @property
@@ -77,35 +103,41 @@ class LocalPlayer:
             str(self.binary),
             *("-s", f"{host}:{port}"),
             *("-n", self.config["brick_player_name"]),
-            *("-o", "pipewire"),
+            *("-o", f"pipewire:{self._using}" if self._using else "pipewire"),
             *("--state-dir", str(self.folder / "player-state")),
             *("--control-socket", SOCKET),
             *("--log-level", "warn"),  # the info log prints the pairing secret
         ]
 
-    def start(self):
+    def start(self, after=None):
+        """Turn it on. `after` is the turn a restart expects, so a stop in between wins."""
         if self.on or not self.installed:
             return
         with self._lock:
+            if after is not None and self._turn != after:
+                return
             self._turn += 1
             self._wanted = True
             self._text = describe(None)
             leaving, turn = self._leaving, self._turn
-        if leaving and leaving.is_alive():
+        if (leaving and leaving.is_alive()) or self.output != DEFAULT:  # a chosen output is looked for first
             threading.Thread(target=self._launch_after, args=(leaving, turn), daemon=True).start()
         else:
             self._launch(turn)
 
     def _launch_after(self, leaving, turn):
-        leaving.join()  # the old one still holds the sound and the control socket
+        if leaving:
+            leaving.join()  # the old one still holds the sound and the control socket
         self._launch(turn)
 
     def _launch(self, turn):
-        env = dict(os.environ)
-        env.setdefault("XDG_RUNTIME_DIR", "/var/run")
+        env = self._env()
+        if self.output != DEFAULT:
+            self._look()  # it may have been plugged in or out since
         with self._lock:
             if turn != self._turn or not self._wanted:
                 return
+            self._using = self._usable()
             try:
                 (self.folder / "player-state").mkdir(exist_ok=True)
                 with open(self.folder / "player.log", "wb") as log:
@@ -118,6 +150,51 @@ class LocalPlayer:
             self._stop = stop = threading.Event()
         threading.Thread(target=self._watch, args=(process, stop), daemon=True).start()
 
+    @staticmethod
+    def _env():
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", "/var/run")
+        return env
+
+    def _usable(self):
+        """The chosen output if it is there now, else the default."""
+        names = [name for name, _ in self.outputs or []]
+        return self.output if self.output in names else DEFAULT
+
+    def _look(self):
+        """See which sound outputs there are. Off the screen's thread: it runs a program."""
+        try:
+            done = self._ask(["pw-dump"], capture_output=True, text=True, timeout=5, env=self._env())
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        if done.returncode == 0:
+            self.outputs = outputs_in(done.stdout)
+
+    def look(self):
+        """Look again in the background, for the options screen."""
+        with self._lock:
+            if self._looking:
+                return
+            self._looking = True
+
+        def run():
+            try:
+                self._look()
+            finally:
+                self._looking = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def choose_output(self, name):
+        """Play to this output from now on. It starts again if it was on, which takes a moment."""
+        self.output = name or DEFAULT
+        if self.on and self._usable() != self._using:
+            self.restart()
+
+    def output_here(self):
+        """Whether the chosen output is plugged in, as last seen. True for the default."""
+        return self.output == DEFAULT or self._usable() == self.output
+
     def _tell(self, *words, timeout=5):
         try:
             return self._ask(
@@ -127,8 +204,29 @@ class LocalPlayer:
             return None
 
     def _watch(self, process, stop):
+        polls = 0
         while not stop.wait(POLL):
+            polls += 1
+            if polls == SETTLED:
+                self._retries = 0
+            if (self.output != DEFAULT or self._using != DEFAULT) and polls % LOOK_EVERY == 0:
+                self._look()
+                with self._lock:
+                    moved = not stop.is_set() and self._process is process and self._usable() != self._using
+                if moved:  # plugged in or pulled out: play to where it can go now
+                    threading.Thread(target=self.restart, daemon=True).start()
+                    return
             if process.poll() is not None:
+                if self._using != DEFAULT:  # most likely its output went away, or blinked: look, and start again
+                    self._look()
+                    with self._lock:
+                        moved = self._usable() != self._using
+                        again = not stop.is_set() and self._process is process and (moved or self._retries < RETRIES)
+                        if again and not moved:
+                            self._retries += 1
+                    if again:
+                        threading.Thread(target=self.restart, daemon=True).start()
+                        return
                 with self._lock:
                     if not stop.is_set() and self._process is process:
                         self._process, self._wanted = None, False
@@ -183,9 +281,12 @@ class LocalPlayer:
             self.start()
 
     def restart(self):
-        if self.on:
-            self.stop()
-            self.start()
+        with self._lock:
+            if not self._wanted:
+                return
+            turn = self._turn
+        self.stop()
+        self.start(after=turn + 1)
 
     def text(self):
         return self._text

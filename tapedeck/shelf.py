@@ -15,6 +15,8 @@ REST = 900.0  # no quick searches for a while when they are not quick
 PLAYLIST_LIMIT = 10
 SLOW = 6.0  # the server gives up on a slow source at 8 seconds, then finishes it in the background
 ASK_AGAIN = (15.0, 30.0)
+WAITED = 10.0  # then the list says it is still waiting
+LATE = (40.0,)  # asked once more, when it came too slowly: after Music Assistant has stopped trying
 EXTRA_TIMEOUT = 90.0  # Spotify can keep a list waiting for a minute. Asking twice would only make it slower
 TOP, OTHER, FOUND = range(3)  # an artist's songs: the popular ones, then the rest, then ones found by a search
 JUMP = 8
@@ -90,9 +92,28 @@ class Page:
         self._offset = 0
         self._last = None
         self._asked = 0
+        self.held = []  # asks that wait to be chosen, as they cost Spotify's shared allowance
+        self.since = None  # when it began to wait for something
 
     def _settled(self):
         """The list has just been filled from its start."""
+
+    def ask_held(self):
+        """Ask the held ones now."""
+        now = self._clock()
+        # asked once more later: by then Music Assistant has the answer it finished in the background
+        self._waiting += [(now, ask, LATE) for ask in self.held]
+        self.held[:] = []  # the same list, which a search fills once it knows the services
+
+    @property
+    def waited(self):
+        """True when it has been loading or looking for a long time."""
+        busy = self.loading or self.looking
+        if not busy:
+            self.since = None
+        elif self.since is None:
+            self.since = self._clock()
+        return busy and self._clock() - self.since >= WAITED
 
     def drop(self):
         """Ask for nothing more, and ignore what is still to come."""
@@ -131,6 +152,7 @@ class Page:
         self._asked += 1
         ticket = self._asked
         self.loading, self.error = True, ""
+        self.since = self._clock()
         if offset == 0:
             self._waiting, self._asking, self.note = [], 0, ""
             self._moved = False
@@ -319,7 +341,7 @@ def artist_extras(client, item, ids, clock, rest):
     """
     top = {"asked": 0, "here": False}
 
-    def asker(command, level=OTHER, **args):
+    def asker(command, level=OTHER, again=True, **args):
         def ask(done):
             mine = None
             if level == TOP:
@@ -331,7 +353,9 @@ def artist_extras(client, item, ids, clock, rest):
                     top["here"] = True
                 done([] if error else make_items(result), error, level=level)
 
-            client.read(command, got, timeout=EXTRA_TIMEOUT, **args)
+            # Spotify's top songs go through the shared allowance, and Music Assistant
+            # already tries five times: asking again would only add to the queue
+            (client.read if again else client.call)(command, got, timeout=EXTRA_TIMEOUT, **args)
 
         return ask
 
@@ -352,7 +376,7 @@ def artist_extras(client, item, ids, clock, rest):
         return ask
 
     places = item.sources or (((item.provider, item.item_id),) if domain(item.provider) == "spotify" else ())
-    out = [(asker("music/artists/top_tracks", TOP, limit=PAGE, **ids), (), 0)]
+    out = [(asker("music/artists/top_tracks", TOP, again=False, limit=PAGE, **ids), (), 0)]
     for provider, item_id in places:
         where = {"item_id": item_id, "provider_instance_id_or_domain": provider}
         # worth asking for again: a slow service finishes them in the background
@@ -361,12 +385,13 @@ def artist_extras(client, item, ids, clock, rest):
     return out
 
 
-def search_one(client, query, types, limit, providers=None):
+def search_one(client, query, types, limit, providers=None, again=True):
     def ask(done):
         def got(result, error):
             done([] if error else flatten_search(result), error)
 
-        client.read("music/search", got, search_query=query, media_types=types, limit=limit, providers=providers)
+        how = {} if again else {"timeout": EXTRA_TIMEOUT}
+        (client.read if again else client.call)("music/search", got, search_query=query, media_types=types, limit=limit, providers=providers, **how)
 
     return ask
 
@@ -381,8 +406,13 @@ def search_fetch(client, query):
     return fetch
 
 
-def search_extras(client, query):
-    """Ask every music service by itself, so a slow one does not hold up the rest."""
+def search_extras(client, query, held=None):
+    """Ask every music service by itself, so a slow one does not hold up the rest.
+
+    Music Assistant asks Spotify for playlists through its shared allowance, which
+    Spotify often limits. Those asks go in `held`, to be made only when chosen.
+    """
+    held = [] if held is None else held
 
     def sources(done):
         def got(found, error):
@@ -396,7 +426,9 @@ def search_extras(client, query):
             ]
             each = [[n] for n in names] or [None]  # None asks them all at once
             asks = [search_one(client, query, SEARCH_TYPES, SEARCH_LIMIT, n) for n in each]
-            asks += [search_one(client, query, ["playlist"], PLAYLIST_LIMIT, n) for n in each]
+            spotify = [n for n in each if n and domain(n[0]) == "spotify"]
+            asks += [search_one(client, query, ["playlist"], PLAYLIST_LIMIT, n) for n in each if n not in spotify]
+            held[:] = [search_one(client, query, ["playlist"], PLAYLIST_LIMIT, n, again=False) for n in spotify]
             done([], None, [(a, ASK_AGAIN) for a in asks])
 
         client.read("providers", got, provider_type="music")
@@ -545,8 +577,10 @@ class Search:
         query = self.query.strip()
         if not query:
             return
-        extras = search_extras(self.client, query)
+        held = []
+        extras = search_extras(self.client, query, held)
         page = Page(f"Search: {query}", search_fetch(self.client, query), clock=self._clock, extras=extras, order=search_order(query), match=search_match(query))
+        page.held = held  # filled in once the services are known
         for old in self.stack:
             old.drop()
         self.stack = [page]

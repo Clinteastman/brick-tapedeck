@@ -16,6 +16,8 @@ from .wake import Wake
 
 TOKEN_CHECK = 1.0
 SCREEN_WORDS = {30: "30 sec", 60: "1 min", 300: "5 min", 0: "Never"}
+OUTPUT_LONGEST = 16
+WAKE_LOG = 30.0  # presses this soon after a sleep go in the log, to see what woke music up
 LIST_SETTLE = 0.4
 UNDUCK_AGAIN = 3.0
 LINE_UP = 25  # songs queued behind the one chosen
@@ -28,6 +30,19 @@ LIKE = ("Like", None, False)
 TRIAL = 20.0
 
 
+def log(text):
+    """A line in tapedeck.log."""
+    print(time.strftime("%H:%M:%S"), text, flush=True)
+
+
+def short_output(label):
+    """A sound output's name, short enough for the options screen."""
+    for tail in (" Analog Stereo", " Digital Stereo (IEC958)", " Stereo", " Audio Adapter"):
+        if label.endswith(tail) and len(label) > len(tail):
+            label = label[: -len(tail)]
+    return label if len(label) <= OUTPUT_LONGEST else label[: OUTPUT_LONGEST - 1].rstrip() + "."
+
+
 class App:
     def __init__(self, client, config, state, local=None, clock=time.monotonic, link=None, voice=None, power=None, leds=None, extras=None):
         self.client, self.config, self.state = client, config, state
@@ -35,6 +50,8 @@ class App:
         self._local = local  # for when it is downloaded later
         self.extras = extras
         self.extra_cursor = 0
+        if local is not None:
+            local.output = state.get("sound_output") or ""
         if self.local and (config["brick_player"] or state.get("brick_player")):
             self.local.start()
         self.link = link
@@ -73,13 +90,24 @@ class App:
         self._asked_player = False
         self._want_brick = bool(self.local and self.local.on and not self.deck.selected)
         self._clock = clock
+        self._woke_at = None
+        self._seen_after_waking = None
         self._token_due = 0.0
         if config.problem:
             self.deck.say(config.problem)
 
-    def tick(self):
-        if self.wake.check():
+    def check_wake(self):
+        """True once, just after a sleep."""
+        slept = self.wake.check()
+        if slept:
+            self._woke_at = self._clock()
+            log(f"woke after {slept:.0f} s asleep")
             self._woke()
+        return bool(slept)
+
+    def tick(self):
+        self.check_wake()
+        self._log_after_waking()
         self.client.pump()
         self.deck.tick()
         self._follow_queue()
@@ -114,9 +142,22 @@ class App:
                 self.deck.choose(brick["player_id"])
                 self.deck.say("This Brick is chosen.")
 
+    def _log_after_waking(self):
+        """For a while after a sleep, what the deck shows goes in the log as it changes."""
+        if self._woke_at is None or self._clock() - self._woke_at >= WAKE_LOG:
+            return
+        n = self.deck.now()
+        seen = (n.state, n.title, n.image_url.split("?")[0][-24:], self.client.state)
+        if seen != self._seen_after_waking:
+            self._seen_after_waking = seen
+            log(f"{self._clock() - self._woke_at:.1f} s after waking: {seen}")
+
     def _woke(self):
         """After a sleep nothing on screen can be trusted and every connection is dead."""
         self.deck.forget_presses()
+        if self.power and self.power.dark:
+            self.power.wake()  # its waking press was dropped, so bring the screen back here
+            self.last_press = self._clock()
         if self.voice:
             self.voice.cancel()
         self._link_due = 0.0
@@ -211,6 +252,8 @@ class App:
                 rows += self._add_rows(item)
             if self._likeable(item):
                 rows.append(LIKE)
+        if page.held:
+            rows.append(("Find playlists on Spotify too", page.ask_held, False))
         if page.sorting and (item or page.error):
             rows.append((f"Sort: {page.sorting.now}", lambda: self._open_sorts(page), False))
         if not rows:
@@ -403,9 +446,37 @@ class App:
             *self._led_row(),
             ("Moving tape", "On" if self.tape_moves else "Off", "It comes out of the deck, and goes back in"),
             ("Screen off", SCREEN_WORDS[self.screen_limit()], "While the Brick plays and no button is pressed"),
+            *self._sound_row(),
             ("Settings", "Open", "Music Assistant address, token and away from home"),
             *self._extras_row(),
         ]
+
+    def _sound_row(self):
+        if not self.local:
+            return []
+        chosen = dict(self._sound_choices()).get(self.local.output, "")
+        here = self.local.output_here()
+        what = "Where This Brick plays its music" if here else "Not plugged in, so the usual one for now"
+        return [("Sound out", short_output(chosen), what)]
+
+    def _sound_choices(self):
+        """[(name, label)] to go round: the usual output, each one there now, and the chosen one if it is not."""
+        out = [("", "System default"), *(self.local.outputs or [])]
+        if self.local.output and self.local.output not in dict(out):
+            out.append((self.local.output, self.state.get("sound_output_label") or "Chosen one"))
+        return out
+
+    def _choose_sound(self, step):
+        choices = self._sound_choices()
+        names = [name for name, _ in choices]
+        at = names.index(self.local.output) if self.local.output in names else 0
+        name, label = choices[(at + step) % len(choices)]
+        self.state.set("sound_output", name)
+        self.state.set("sound_output_label", label)
+        was_on = self.local.on
+        self.local.choose_output(name)
+        if was_on:
+            self.deck.say(f"This Brick plays through {short_output(label)} in a moment.")
 
     def _extras_row(self):
         if not (self.extras and self.extras.possible):
@@ -511,6 +582,8 @@ class App:
         self.screen = screen
         if screen == SHELF:
             self.shelf.enter()
+        elif screen == OPTIONS and self.local:
+            self.local.look()  # so a dongle plugged in since is on the list
         elif screen == PLAYERS:
             ids = [p["player_id"] for p in self.rows()]
             self.player_cursor = ids.index(self.deck.selected) if self.deck.selected in ids else 0
@@ -541,6 +614,8 @@ class App:
 
     def press(self, button):
         """Handle one press. A held D-pad or volume button presses again by itself."""
+        if self._woke_at is not None and self._clock() - self._woke_at < WAKE_LOG:
+            log(f"{self._clock() - self._woke_at:.1f} s after waking: {button} on {self.screen}")
         self.last_press = self._clock()
         self.presses += 1
         if self.power and self.power.dark:
@@ -623,6 +698,8 @@ class App:
             self.state.set("screen_off", limits[(limits.index(self.screen_limit()) + 1) % len(limits)])
         elif name == "Moving tape":
             self.state.set("tape_moves", not self.tape_moves)
+        elif name == "Sound out":
+            self._choose_sound(-1 if button == "left" else 1)
         elif name == "LEDs":
             self.state.set("leds", self.state.get("leds", True) is False)
         else:

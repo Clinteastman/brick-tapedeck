@@ -10,7 +10,8 @@ On the Brick, with the LEDs following the artwork:
 ![Tape Deck playing on a TrimUI Brick, its reels and LEDs turning](docs/demo.webp)
 
 - **Remote:** browse, search and play on any of your Music Assistant speakers.
-- **Player:** the Brick can be a speaker itself, through headphones.
+- **Player:** the Brick can be a speaker itself, through headphones or a USB-C sound card
+  in the top port (Options, Sound out). Unplug it and the sound goes back to the Brick.
 - The tape turns, winds and cues like a real deck, with your album art as its label. It pops
   up and slides out when you go to choose another (Options, Moving tape).
   The older the music, the tattier the label.

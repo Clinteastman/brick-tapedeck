@@ -49,6 +49,19 @@ def find_font(bold):
     return pygame.font.match_font("dejavusans,verdana,arial", bold=bold)
 
 
+SPEAKER_ROWS = 7  # the most the Speakers screen has room for
+
+
+def off_screen(first, shown, total):
+    """Words for the rows that do not fit, or "" when they all do."""
+    above, below = first, max(0, total - first - shown)
+    if above and below:
+        return f"{above} more above, {below} more below"
+    if above or below:
+        return f"{above or below} more {'above' if above else 'below'}"
+    return ""
+
+
 class UI:
     def __init__(self, app, screen, art, clock=time.monotonic):
         self.app, self.screen, self._clock = app, screen, clock
@@ -62,6 +75,7 @@ class UI:
         self._old = self._new = None  # the pictures a fade goes between
         self._faded = 0.0
         self._label = None
+        self._last_cover = None  # (song, picture) last drawn
         app.colour_of = self._colour_of
         self._qr_for, self._qr_rows = None, ()
         self._sig = None
@@ -256,11 +270,11 @@ class UI:
         if a.screen == DECK:
             n = d.now()
             p = d.player() or {}
-            cover = self.covers.get(n.image_url)
+            cover = self._cover(n)
             blink = int(now * 2) % 2 if d.cue else 0
             return base + (
                 n.title, n.artist, n.album, n.year, n.duration, n.state, n.source, p.get("name"), p.get("available"),
-                d.volume(), p.get("volume_muted"), bool(d.cue), blink, cover is not None, d.loaded, tuple(d.badges()), bool(d.song()), a.likes.liked(d.song()),
+                d.volume(), p.get("volume_muted"), bool(d.cue), blink, id(cover) if cover is not None else None, d.loaded, tuple(d.badges()), bool(d.song()), a.likes.liked(d.song()),
             )  # fmt: skip
         if a.screen == OPTIONS:
             return base + (a.option_cursor, tuple(a.option_rows()), self._mini())
@@ -280,7 +294,7 @@ class UI:
         spoken = (v.state, int(v.level * 24)) if v and a.screen == SEARCH else None
         out = base + (spoken, a.can_speak(), a.shelf.tab, s.query, s.row, s.col, s.typing, spin, self._mini())
         if page:
-            out += (id(page), page.cursor, len(page.items), page.loading, page.error, page.loaded_at, page.looking, page.note)
+            out += (id(page), page.cursor, len(page.items), page.loading, page.error, page.loaded_at, page.looking, page.note, bool(page.held), page.waited)
         return out
 
     def _banner(self):
@@ -316,7 +330,7 @@ class UI:
             return
         n, p = d.now(), d.player()
         name = p.get("name", "") if p else "No speaker chosen"
-        cover = self.covers.get(n.image_url)
+        cover = self._cover(n)
         song = d.song()
         liked = bool(self.app.likes.liked(song))
         label = (n.title, n.artist, n.album, n.year, cover, liked)
@@ -422,6 +436,10 @@ class UI:
         bottom = 636
         dots = "." * (int(self._clock() * 3) % 4)
         note = page.error or ("Loading" + dots if page.loading else "Looking for more" + dots if page.looking else page.note)
+        if not note and page.held:
+            note = "SELECT: find playlists on Spotify too"
+        if not page.error and page.waited:
+            note = "Still waiting. The music service is slow right now" + dots
         if not page.items:
             for i, line in enumerate(self.wrap(note or page.empty, 3, RIGHT - LEFT)):
                 self.text(LEFT, top + 30 + i * 34, line, 3, AMBER if page.error else DIM)
@@ -490,6 +508,17 @@ class UI:
         if self.app.voice and self.app.voice.state != IDLE:
             self._draw_listening(self.app.voice)
 
+    def _cover(self, n):
+        """The artwork. While a new address for the same song loads, the picture it had stays."""
+        cover = self.covers.get(n.image_url)
+        song = (n.title, n.artist, n.album)
+        if cover is not None:
+            self._last_cover = (song, cover)
+        elif self._last_cover and self._last_cover[0] == song and n.title:
+            if not n.image_url or self.covers.loading(n.image_url):
+                return self._last_cover[1]
+        return cover
+
     def _colour_of(self, n):
         """For the LEDs: the artwork's colour, or the printed label's when there is none."""
         if self.covers.get(n.image_url) or self.covers.loading(n.image_url):
@@ -532,7 +561,7 @@ class UI:
         self.text(LEFT, 40, title, 3, AMBER)
         pygame.draw.rect(self.screen, AMBER, (LEFT, 58, pixelfont.width(title.upper(), 3), 4))
         self.rule(74)
-        step = 90 if len(rows) < 7 else 78 if len(rows) < 8 else 66
+        step = 90 if len(rows) < 7 else 78 if len(rows) < 8 else 66 if len(rows) < 9 else 60
         for i, (name, value, what) in enumerate(rows):
             on, y = i == cursor, 108 + i * step if step < 78 else 112 + i * step
             if on:
@@ -586,8 +615,11 @@ class UI:
         if not rows:
             self.text(LEFT, 120, "No speakers found yet", 3, DIM)
         at = self.app.player_row()
-        first = min(max(0, at - 3), max(0, len(rows) - 7))
-        for i, p in enumerate(rows[first : first + 7]):
+        first = min(max(0, at - 3), max(0, len(rows) - SPEAKER_ROWS))
+        more = off_screen(first, SPEAKER_ROWS, len(rows))
+        if more:
+            self.text(LEFT + 34, 664, more, 2, AMBER)
+        for i, p in enumerate(rows[first : first + SPEAKER_ROWS]):
             on = first + i == at
             y = 116 + i * 78
             colour = AMBER if on else INK
