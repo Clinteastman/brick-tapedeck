@@ -252,30 +252,39 @@ SEGMENTS = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "
 
 
 def segment_shapes(x: float, y: float, w: float, h: float, t: float) -> dict:
-    """A slanted seven-segment digit's segments as polygons (after the VFD mock-up's)."""
+    """A slanted seven-segment digit's segments as polygons: each a long hexagon t thick, pointed at both ends,
+    with a small gap where segments meet, as on a real counter. (The first shapes were cut square to the box,
+    which left the across segments as small diamonds and made small counters unreadable.)"""
     m = y + h / 2
     k = .10 * w
+    g = max(0.6, t * 0.18)
 
     def P(px, py):
         return (px + k * (1 - (py - y) / h), py)
 
-    return {
-        "a": [P(x + t, y), P(x + w - t, y), P(x + w - 2 * t, y + t), P(x + 2 * t, y + t)],
-        "d": [P(x + 2 * t, y + h - t), P(x + w - 2 * t, y + h - t), P(x + w - t, y + h), P(x + t, y + h)],
-        "g": [P(x + t, m), P(x + 2 * t, m - t / 2), P(x + w - 2 * t, m - t / 2), P(x + w - t, m),
-              P(x + w - 2 * t, m + t / 2), P(x + 2 * t, m + t / 2)],
-        "f": [P(x, y + t), P(x + t, y + 2 * t), P(x + t, m - t), P(x, m - t / 2)],
-        "e": [P(x, m + t / 2), P(x + t, m + t), P(x + t, y + h - 2 * t), P(x, y + h - t)],
-        "b": [P(x + w, y + t), P(x + w, m - t / 2), P(x + w - t, m - t), P(x + w - t, y + 2 * t)],
-        "c": [P(x + w, m + t / 2), P(x + w, y + h - t), P(x + w - t, y + h - 2 * t), P(x + w - t, m + t)],
-    }
+    def across(cy):
+        x0, x1 = x + t / 2 + g, x + w - t / 2 - g
+        return [P(x0, cy), P(x0 + t / 2, cy - t / 2), P(x1 - t / 2, cy - t / 2), P(x1, cy), P(x1 - t / 2, cy + t / 2),
+                P(x0 + t / 2, cy + t / 2)]
+
+    def down(cx, y0, y1):
+        y0, y1 = y0 + g, y1 - g
+        return [P(cx, y0), P(cx + t / 2, y0 + t / 2), P(cx + t / 2, y1 - t / 2), P(cx, y1), P(cx - t / 2, y1 - t / 2),
+                P(cx - t / 2, y0 + t / 2)]
+
+    top, bottom, left, right = y + t / 2, y + h - t / 2, x + t / 2, x + w - t / 2
+    return {"a": across(top), "g": across(m), "d": across(bottom), "f": down(left, top, m), "b": down(right, top, m),
+            "e": down(left, m, bottom), "c": down(right, m, bottom)}
+
+
+DIGIT_W, DIGIT_GAP, SEGMENT_T = 25 / 56, 10 / 56, 7 / 56  # of the counter's height
 
 
 def counter_width(text: str, height: int, places: int = 3) -> int:
     """How wide seven_segments() draws text at this height."""
     places = max(places, len(text))
     h = height * 2 // 3
-    return round(places * h * 25 / 56 + (places - 1) * h * 7 / 56)
+    return round(places * h * DIGIT_W + (places - 1) * h * DIGIT_GAP)
 
 
 def seven_segments(p: Painter, x: int, y: int, text: str, height: int, colour, right: bool = False,
@@ -288,7 +297,7 @@ def seven_segments(p: Painter, x: int, y: int, text: str, height: int, colour, r
         x -= counter_width(text, height, places)
     y += height // 6
     h = height * 2 // 3  # counters are wider, so shorter, than the thin-line numbers
-    dw, gap, t = h * 25 / 56, h * 7 / 56, max(3.0, h * 5 / 56)
+    dw, gap, t = h * DIGIT_W, h * DIGIT_GAP, max(3.0, h * SEGMENT_T)
     for n, ch in enumerate(text):
         for name, poly in segment_shapes(x + n * (dw + gap), y, dw, h, t).items():
             if name in SEGMENTS[ch]:

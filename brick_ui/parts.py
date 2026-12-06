@@ -285,22 +285,28 @@ def item_row(p: Painter, item: Item, y: int, on: bool) -> int:
     return h
 
 
-def item_rows(p: Painter, items: list[Item], sel: int, top: int = TOP, bottom: int = BOTTOM) -> int:
-    """Items as rows, the chosen one open, the list kept near the cursor. Returns how many fit (for paging)."""
+def item_rows(p: Painter, items: list[Item], sel: int, top: int = TOP, bottom: int = BOTTOM, first: int = 0,
+              total: int | None = None) -> int:
+    """Items as rows, the chosen one open, the list kept near the cursor. Returns how many fit (for paging).
+
+    A long list need not be made whole each frame: pass only a window of it, with first (the window's place in the
+    whole list) and total (the whole list's size). sel is then a place in the whole list, and the window should
+    reach `fits` rows either side of it. The "more above / below" note counts the whole list."""
     fits = max(1, (bottom - 30 - top - ROW_OPEN) // ROW_SHUT + 1)
-    if not items:
+    n = first + len(items) if total is None else max(total, first + len(items))
+    if not items or n <= 0:
         return fits
-    sel = max(0, min(sel, len(items) - 1))
-    first = min(max(0, sel - (1 if fits > 1 else 0)), max(0, len(items) - fits))
-    first = max(first, sel - fits + 1)  # the chosen item is always one of the rows drawn
-    y, last = top, first
-    for i in range(first, min(len(items), first + fits)):
+    sel = max(0, min(sel, n - 1))
+    start = min(max(0, sel - (1 if fits > 1 else 0)), max(0, n - fits))
+    start = max(start, sel - fits + 1, first)  # the chosen item is always one of the rows drawn
+    y, last = top, start
+    for i in range(start, min(n, start + fits, first + len(items))):
         on = i == sel
         if y + (ROW_OPEN if on else ROW_SHUT) > bottom - 26:
             break
-        y += item_row(p, items[i], y, on)
+        y += item_row(p, items[i - first], y, on)
         last = i + 1
-    more_note(p, first, len(items) - last, bottom - 14)
+    more_note(p, start, n - last, bottom - 14)
     return fits
 
 
@@ -331,20 +337,26 @@ def item_card(p: Painter, item: Item, box: pygame.Rect, on: bool) -> None:
 
 
 def item_cards(p: Painter, items: list[Item], sel: int, cols: int = 2, rows: int = 1, top: int = TOP,
-               bottom: int = BOTTOM) -> None:
-    """Cards side by side, a page at a time, in the list's order; "3 of 201" pages bottom right."""
-    if not items:
+               bottom: int = BOTTOM, first: int = 0, total: int | None = None) -> None:
+    """Cards side by side, a page at a time, in the list's order; "3 of 201" pages bottom right.
+
+    As with item_rows, items may be only a window of a long list: first is its place in the whole list, total the
+    whole list's size, sel a place in the whole list. The window should hold sel's page."""
+    n = first + len(items) if total is None else max(total, first + len(items))
+    if not items or n <= 0:
         return
+    sel = max(0, min(sel, n - 1))
     per = cols * rows
-    first = sel // per * per
+    page = sel // per * per
     gap = 24
     cw = (RIGHT - LEFT - gap * (cols - 1)) // cols
     ch = (bottom - 30 - top) // rows
-    for n, item in enumerate(items[first:first + per]):
-        box = pygame.Rect(LEFT + (n % cols) * (cw + gap), top + (n // cols) * ch, cw, ch - 8)
-        item_card(p, item, box, first + n == sel)
-    pages = (len(items) + per - 1) // per
-    p.text(RIGHT, bottom - 14, "%d of %d" % (first // per + 1, pages), p.small, DIM, right=True)
+    for i in range(max(page, first), min(page + per, n, first + len(items))):
+        k = i - page
+        box = pygame.Rect(LEFT + (k % cols) * (cw + gap), top + (k // cols) * ch, cw, ch - 8)
+        item_card(p, items[i - first], box, i == sel)
+    pages = (n + per - 1) // per
+    p.text(RIGHT, bottom - 14, "%d of %d" % (page // per + 1, pages), p.small, DIM, right=True)
 
 
 # ------------------------------------------------------------------------------------ first screen ---

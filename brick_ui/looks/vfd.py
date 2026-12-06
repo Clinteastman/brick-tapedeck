@@ -9,6 +9,7 @@ Colours are mapped while drawing, then finish() lays the mesh, glow and wires ov
 - Hex mesh, pitch 3 px, holes 0.44 of the pitch; the wire between lets 30% through.
 - A small white core in the hottest parts (level^3 * 0.22); glow of about 5 px at 0.7 plus 18 px at 0.55.
 - Faint horizontal grid wires every 64 px, dimming the light by 38%.
+- The DIMMER dims it all: segments, unlit segments, glass and wires (the glow follows the light).
 
 Everything slow is made once (mesh, glass); per frame there are only blits, fills and small smoothscales. On the
 Brick (6 Dec 2026, tools/bench.py --headless) the straight way took 48 ms a frame; the costly steps were growing the
@@ -131,7 +132,6 @@ def glass_surface(w: int, h: int, glass=GLASS) -> pygame.Surface:
 class Vfd(Look):
     name = "vfd"
     title = "VFD"
-    ghost = GHOST_DRAWN
     digits = "segments"
     # lit: the phosphor; accent: what warm colours (amber, red) become
     PRESETS = (
@@ -162,10 +162,22 @@ class Vfd(Look):
     def through(self, drawn) -> tuple:
         """A drawn colour through the mesh (on average) on the glass; the glow, which only adds, is left out."""
         mean = mesh_for(1024, 768)[1]
-        return tuple(min(255, round(c * mean + g)) for c, g in zip(drawn, self.preset.glass))
+        return tuple(min(255, round(c * mean + g)) for c, g in zip(drawn, self.glass_colour()))
+
+    def glass_colour(self) -> tuple:
+        """The glass at this DIMMER step."""
+        return tuple(round(c * self.light) for c in self.preset.glass)
+
+    def wire_light(self) -> int:
+        return round(WIRE_LIGHT * self.light)
+
+    @property
+    def ghost(self) -> tuple:
+        """Unlit segments, drawn this colour, dimmed with the rest."""
+        return tuple(round(c * self.light) for c in GHOST_DRAWN)
 
     def background(self) -> tuple:
-        return self.preset.glass
+        return self.glass_colour()
 
     def picture(self, img):
         """A PIL picture in phosphor: blue-green by its brightness."""
@@ -188,16 +200,26 @@ class Vfd(Look):
         """Make the mesh, glass and wires for a screen size. finish() does it on the first frame if not done."""
         w, h = size
         self.mesh = mesh_for(w, h)[0]
-        self.glass = glass_surface(max(1, w // NEAR_SHRINK), max(1, h // NEAR_SHRINK), self.preset.glass)
+        self.glass = glass_surface(max(1, w // NEAR_SHRINK), max(1, h // NEAR_SHRINK), self.glass_colour())
         self.wires = [pygame.Rect(0, y, w, 1) for y in range(WIRE_FIRST, h, WIRE_STEP)]
         self.glow = None
         self._size = (w, h)
 
     def set_colour(self, name: str) -> None:
+        old = self.preset
         super().set_colour(name)
-        if self._size:
-            self.glass = glass_surface(max(1, self._size[0] // NEAR_SHRINK), max(1, self._size[1] // NEAR_SHRINK),
-                                       self.preset.glass)
+        if self._size and self.preset != old:
+            self._new_glass()
+
+    def set_dimmer(self, step: int) -> None:
+        old = self.dimmer
+        super().set_dimmer(step)
+        if self._size and self.dimmer != old:
+            self._new_glass()
+
+    def _new_glass(self) -> None:
+        self.glass = glass_surface(max(1, self._size[0] // NEAR_SHRINK), max(1, self._size[1] // NEAR_SHRINK),
+                                   self.glass_colour())
 
     def changed(self) -> None:
         self.glow = None
@@ -215,7 +237,7 @@ class Vfd(Look):
         keep = round(255 * (1 - WIRE_DIM))
         for rect in self.wires:
             s.fill((keep, keep, keep), rect, special_flags=pygame.BLEND_MULT)
-            s.fill((WIRE_LIGHT,) * 3, rect, special_flags=pygame.BLEND_ADD)
+            s.fill((self.wire_light(),) * 3, rect, special_flags=pygame.BLEND_ADD)
 
     def make_glow(self, s: pygame.Surface) -> pygame.Surface:
         """The glow of a frame (already through the mesh) plus the glass, full size, to add to it."""

@@ -11,6 +11,7 @@ import zlib
 import pygame
 
 from brick_ui import Painter, looks, parts, pictures, pixelfont
+from brick_ui import ontop as _ontop
 from brick_ui.fonts import font as dejavu
 from brick_ui.style import AMBER, BG, DIM, INK, LINE, TAPES
 
@@ -70,12 +71,20 @@ def cut(rect, hole):
     return [r for r in out if r.w > 0 and r.h > 0]
 
 
+def tiles(rect, size=128):
+    """rect cut in squares of size (smaller at the right and bottom), so a change remakes only the squares it is in."""
+    rect = pygame.Rect(rect)
+    return [pygame.Rect(x, y, min(size, rect.right - x), min(size, rect.bottom - y))
+            for y in range(rect.y, rect.bottom, size) for x in range(rect.x, rect.right, size)]
+
+
 class UI:
     def __init__(self, app, screen, art, clock=time.monotonic, look=None):
         self.app, self.screen, self._clock = app, screen, clock
         self.look = look or looks.make("plain")
         self.p = Painter(screen, self.look)
         self._canvas = self._finisher = None  # for a look laid over the finished frame
+        self._tops = []  # GPU path: (rect, see-through, picture) put on top of the look each frame
         self.kept = []  # places drawn in true colours (the QR code), kept out of the look
         self.over = None  # a box over the screen: all of it, or the toast's place
         self.dots, self.icon = DotTape(), IconTape()
@@ -184,6 +193,79 @@ class UI:
             piece.set_colorkey((0, 0, 0))  # its holes and corners show the look behind
             display.blit(piece, rect)
         return True
+
+    def show(self, screen):
+        """Draw what changed and show it on brick-ui's Screen. Returns what frame() returns.
+
+        On the GPU path the frame is drawn straight onto screen.surface, which stays as drawn: the look is laid
+        over it on the GPU. The parts in true colours go on top as pictures, dimmed like a backlight. Anything
+        else (the software path) is frame(), then the changed places are put on the screen."""
+        if screen.mode != "gpu":
+            places = self.frame(screen.surface)
+            if places and screen.real is not None:  # a screen of another size: scaled to fit
+                screen.real.fill((0, 0, 0))
+                pygame.transform.smoothscale(screen.surface, screen.box.size, screen.real.subsurface(screen.box))
+                places = True
+            if places is True:
+                pygame.display.flip()
+            elif places:
+                pygame.display.update(places)
+            return places
+        if self.app.look is not self.look:
+            self.look = self.p.look = self.app.look
+        if self.screen is not screen.surface:
+            self.screen = self.p.s = screen.surface
+            self._sig = None
+        places = self.draw()
+        if not places:
+            return places
+        if places is True:
+            self.look.changed()
+        self._on_top(screen, places)
+        screen.show(self.p, changed=None if places is True else places)
+        return places
+
+    def _on_top(self, screen, places):
+        """Put the true-colour parts on top of the look for this frame, remaking a picture only where it changed."""
+        if self.look.name == "plain":  # plain shows true colours anyway, and dims them all alike
+            whole, shaped = [], []
+        else:
+            whole, shaped = self._true_colours()
+        wanted = [(t, False) for r in whole for t in tiles(r)] + [(t, True) for r in shaped for t in tiles(r)]
+        light = round(255 * self.look.light)
+        old = {(tuple(r), see): surf for r, see, surf in self._tops}
+        tops = []
+        for rect, see in wanted:
+            surf = old.pop((tuple(rect), see), None)
+            if surf is None or places is True:
+                if surf is not None:
+                    screen.forget(surf)
+                surf = pygame.Surface(rect.size, pygame.SRCALPHA, 32)
+                self._paint(surf, rect, rect, see, light)
+            elif rect.collidelist(places) >= 0:
+                screen.forget(surf)  # its pixels change: sent to the GPU again
+                for place in places:
+                    part = rect.clip(place)
+                    if part.w and part.h:
+                        self._paint(surf, rect, part, see, light)
+            tops.append((rect, see, surf))
+            self.p.over.append(_ontop.Picture(surf, rect))
+        for surf in old.values():
+            screen.forget(surf)
+        self._tops = tops
+
+    def _paint(self, surf, rect, part, see_through, light):
+        """Copy the frame's pixels in part (inside rect, where surf goes) onto surf, dimmed to the light; black is
+        see-through if see_through (the tape's holes and corners show the look behind)."""
+        rgb = pygame.Surface(part.size, 0, 24)
+        rgb.blit(self.screen, (0, 0), part)
+        if light < 255:
+            rgb.fill((light, light, light), special_flags=pygame.BLEND_MULT)
+        at = part.move(-rect.x, -rect.y)
+        if see_through:
+            rgb.set_colorkey((0, 0, 0))
+            surf.fill((0, 0, 0, 0), at)
+        surf.blit(rgb, at)
 
     def _true_colours(self):
         """The places shown in their true colours, out of the look, as (whole rects, rects whose black is see-through):

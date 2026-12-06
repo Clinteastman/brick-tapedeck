@@ -38,10 +38,22 @@ def font(px: int, bold: bool = False) -> pygame.font.Font:
 
 class Letters:
     """The pixel alphabet at one size (2 small, 3 normal, 4 big). Text it can't show falls back to DejaVuSans at
-    size x 8."""
+    size x 8. grid: the look's dot grid in px (1: none); on a grid the letters land on whole dots (pixelfont.py).
+    Painter gives each look's grid by itself (Letters.on)."""
 
-    def __init__(self, scale: int):
+    def __init__(self, scale: int, grid: int = 1):
         self.scale = scale
+        self.grid = grid
+        self._on: dict = {}
+
+    def on(self, grid: int) -> "Letters":
+        """These letters on a dot grid of this many px."""
+        if grid == self.grid:
+            return self
+        got = self._on.get(grid)
+        if got is None:
+            got = self._on[grid] = Letters(self.scale, grid)
+        return got
 
     def fallback(self) -> pygame.font.Font:
         return font(self.scale * 8)
@@ -50,13 +62,13 @@ class Letters:
         words = pixelfont.plain(text)
         if words is None:
             return self.fallback().size(text)
-        return pixelfont.width(words, self.scale), 7 * self.scale
+        return pixelfont.width(words, self.scale, self.grid), pixelfont.height(self.scale, self.grid)
 
     def get_height(self) -> int:
-        return 7 * self.scale
+        return pixelfont.height(self.scale, self.grid)
 
     def render(self, text: str, colour) -> pygame.Surface:
         words = pixelfont.plain(text)
         if words is None:
             return self.fallback().render(text, True, colour)
-        return pixelfont.render(words, self.scale, colour)
+        return pixelfont.render(words, self.scale, colour, self.grid)

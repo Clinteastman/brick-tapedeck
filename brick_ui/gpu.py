@@ -1,0 +1,188 @@
+"""Finishing a frame on the GPU: the looks' mesh, glow and dots done by SDL's renderer instead of the CPU.
+
+Screens still draw with the Painter into an ordinary pygame Surface (that part is cheap). Then, instead of
+look.finish() working on that Surface with blits and smoothscale, the frame is sent to the GPU once as a texture
+and each look's finish is a handful of texture draws with blend modes:
+- plain: the frame as it is.
+- vfd: the frame times the mesh (MOD), plus a glow made by halving the frame on the GPU (each halving averages
+  2 x 2 pixels, so it is a true blur) to 1/8 and 1/32 of the size and growing them back smoothly (ADD), plus the
+  glass and the wires.
+- dotmatrix: the frame halved down to the dot grid (one pixel a dot), a small glow added, then drawn back at full
+  size with nearest pixels in the dot colours, times the backlight and the dot mask (MOD).
+
+Only SDL's own renderer is used (pygame._sdl2.video), never anything Brick-specific, so it works wherever SDL has
+a renderer: GLES2 on the Brick and other handhelds, OpenGL, Metal or Direct3D on a desktop, and SDL's software
+renderer as a last resort. Screen (screen.py) picks it at start and falls back to the plain software path.
+"""
+
+from __future__ import annotations
+
+import os
+
+import pygame
+from pygame._sdl2 import video
+
+# SDL blend modes
+NONE, BLEND, ADD, MOD = 0, 1, 2, 4
+
+
+def texture(renderer, size, target: bool = False, smooth: bool = True, streaming: bool = False, depth: int = 0):
+    """A texture, sampled smoothly (linear) or by nearest pixels when it is drawn at another size. depth=32 makes
+    it ARGB8888, the same layout as a pygame SRCALPHA surface, so update() is a plain copy (on the Brick 2.9 ms
+    for a whole 1024 x 768 frame, against 10.6 ms when SDL has to convert the pixels)."""
+    old = os.environ.get("SDL_RENDER_SCALE_QUALITY")
+    os.environ["SDL_RENDER_SCALE_QUALITY"] = "1" if smooth else "0"
+    try:
+        return video.Texture(renderer, size, depth=depth, target=target, streaming=streaming and not target)
+    finally:
+        if old is None:
+            del os.environ["SDL_RENDER_SCALE_QUALITY"]
+        else:
+            os.environ["SDL_RENDER_SCALE_QUALITY"] = old
+
+
+def from_surface(renderer, surf: pygame.Surface, smooth: bool = True):
+    t = texture(renderer, surf.get_size(), smooth=smooth)
+    t.update(surf)
+    return t
+
+
+class Finish:
+    """How a look is finished on the GPU. Made per look and screen size; remade when the look's COLOUR changes."""
+
+    def __init__(self, renderer, look, size):
+        self.r = renderer
+        self.look = look
+        self.size = size
+        self.key = self._key()
+
+    def _key(self):
+        return (self.look.name, self.look.preset, self.look.dimmer)
+
+    def stale(self, look, size) -> bool:
+        return look is not self.look or size != self.size or self._key() != self.key
+
+    def draw(self, frame) -> None:
+        """Draw the finished frame onto the renderer's target (the screen)."""
+        self.r.target = None
+        frame.blend_mode = NONE
+        frame.draw()
+
+
+def _halve(r, src, dst) -> None:
+    """dst (target, half of src's size) = src averaged 2 x 2."""
+    r.target = dst
+    src.blend_mode = NONE
+    src.draw(dstrect=(0, 0, dst.width, dst.height))
+
+
+class VfdFinish(Finish):
+    def __init__(self, renderer, look, size):
+        super().__init__(renderer, look, size)
+        from .looks import vfd
+
+        w, h = size
+        self.v = vfd
+        mesh, self.mean = vfd.mesh_for(w, h)
+        self.mesh = from_surface(renderer, mesh, smooth=False)
+        self.mesh.blend_mode = MOD
+        self.steps = []  # halvings: 1/2, 1/4, 1/8 (near), 1/16, 1/32 (far)
+        sw, sh = w, h
+        for _ in range(5):
+            sw, sh = max(1, sw // 2), max(1, sh // 2)
+            self.steps.append(texture(renderer, (sw, sh), target=True))
+        glass = vfd.glass_surface(max(1, w // vfd.NEAR_SHRINK), max(1, h // vfd.NEAR_SHRINK), look.glass_colour())
+        self.glass = from_surface(renderer, glass)
+        self.glass.blend_mode = ADD
+        self.wires = [pygame.Rect(0, y, w, 1) for y in range(vfd.WIRE_FIRST, h, vfd.WIRE_STEP)]
+
+    def draw(self, frame) -> None:
+        r, v = self.r, self.v
+        src = frame
+        for step in self.steps:
+            _halve(r, src, step)
+            src = step
+        near, far = self.steps[2], self.steps[4]
+        r.target = None
+        frame.blend_mode = NONE
+        frame.draw()
+        self.mesh.draw()
+        # the glow comes from the light after the mesh, so it is scaled by the mesh's mean
+        for t, k in ((near, v.NEAR_GLOW), (far, v.FAR_GLOW)):
+            c = max(0, min(255, round(255 * k * self.mean)))
+            t.blend_mode = ADD
+            t.color = (c, c, c)
+            t.draw()
+            t.color = (255, 255, 255)
+        self.glass.draw()
+        keep = round(255 * (1 - v.WIRE_DIM))
+        r.draw_blend_mode = MOD
+        r.draw_color = (keep, keep, keep, 255)
+        for rect in self.wires:
+            r.fill_rect(rect)
+        r.draw_blend_mode = ADD
+        r.draw_color = (self.look.wire_light(),) * 3 + (255,)
+        for rect in self.wires:
+            r.fill_rect(rect)
+        r.draw_blend_mode = NONE
+
+
+class DotFinish(Finish):
+    def __init__(self, renderer, look, size):
+        super().__init__(renderer, look, size)
+        from .looks import dotmatrix as dm
+
+        w, h = size
+        self.dm = dm
+        self.half = texture(renderer, (w // 2, h // 2), target=True)
+        self.dots = texture(renderer, (w // dm.PITCH, h // dm.PITCH), target=True, smooth=False)
+        self.glow = texture(renderer, (w // dm.PITCH // 2, h // dm.PITCH // 2), target=True)
+        self.mask = from_surface(renderer, dm.mask_for(w, h), smooth=False)
+        self.mask.blend_mode = MOD
+        self.gaps = from_surface(renderer, dm.mask_for(w, h, gap=True), smooth=False)
+        self.gaps.blend_mode = ADD
+        self.back = from_surface(renderer, dm.backlight(w // dm.PITCH, h // dm.PITCH))
+        self.back.blend_mode = MOD
+
+    def draw(self, frame) -> None:
+        r, look, dm = self.r, self.look, self.dm
+        _halve(r, frame, self.half)
+        _halve(r, self.half, self.dots)
+        _halve(r, self.dots, self.glow)
+        r.target = None
+        lit, unlit = dm.mid(look.preset.lit), dm.mid(look.preset.unlit)
+        r.draw_blend_mode = NONE
+        r.draw_color = tuple(unlit) + (255,)
+        r.clear()
+        self.dots.blend_mode = ADD
+        self.dots.color = tuple(max(0, c - u) for c, u in zip(lit, unlit))
+        self.dots.draw()
+        self.dots.color = (255, 255, 255)
+        self.glow.blend_mode = ADD  # after the colour, so the brightest dots go past lit
+        self.glow.color = tuple(round(c * dm.GLOW) for c in lit)
+        self.glow.draw()
+        self.glow.color = (255, 255, 255)
+        f = look.bright()
+        v = round(255 * f)
+        self.back.color = (v, v, v)
+        self.back.draw()
+        self.mask.draw()
+        gap = tuple(round(c * f) for c in look.preset.gap)
+        if any(gap):
+            self.gaps.color = gap
+            self.gaps.draw()
+
+
+FINISHES = {"plain": Finish, "vfd": VfdFinish, "dotmatrix": DotFinish}
+
+
+def on_gpu(look) -> bool:
+    """Whether the look has a GPU finish here. Any other look (one an app made itself) is finished on the CPU by
+    its own finish(), then shown as it is, so it looks the same on both paths."""
+    from .looks import DotMatrix, Look, Vfd
+
+    return look.name in FINISHES and type(look) is {"plain": Look, "vfd": Vfd, "dotmatrix": DotMatrix}[look.name]
+
+
+def finish_for(renderer, look, size) -> Finish:
+    return FINISHES[look.name](renderer, look, size) if on_gpu(look) else Finish(renderer, look, size)

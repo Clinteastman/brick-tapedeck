@@ -6,9 +6,12 @@ How a look works, so it is quick enough for every frame on the Brick:
 - Once the frame is drawn, look.finish(surface) lays the look's texture over it: surfaces made once at start
   (mesh, wires, glass, dots) blitted with blend modes, and glow made by shrinking and growing the frame with
   smoothscale. Nothing works pixel by pixel in Python per frame.
-- DIMMER steps 1..TOP. TOP is the agreed level. Lower steps dim the light, not the texture, and dim bright parts
-  more than dark ones (factor = step ** brightness). No text colour is dimmed below 3:1 contrast with the
-  background (floored()), so every look, colour and step stays readable by construction; tests check it.
+- DIMMER steps 1..TOP. TOP is the agreed level. Lower steps dim the whole display evenly, as a real VFD or
+  backlight dimmer does: text, marks, glass, unlit segments and dots all by the same factor (step 1 is 30%, for a
+  dark room). No text colour is dimmed below 3:1 contrast with the background as it is shown at that step
+  (floored()), so every look, colour and step stays readable by construction; tests check it. At TOP the contrast
+  is WCAG's; below TOP it is worked out for a dark room (DARK_FLARE): WCAG adds 0.05 for the room's light falling
+  on the screen, which no dimmed screen can beat, and is why a dimmer would otherwise do nothing.
 - COLOUR: each look has presets (a small palette each). The first is the agreed one.
 
 The rule for every look: a look only does what the real display could do. A full-colour
@@ -23,7 +26,7 @@ from dataclasses import dataclass
 import pygame
 
 # like the DIMMER button on an old hi-fi: TOP is the agreed level, the others dim the light
-DIMMER_STEPS = {1: 0.45, 2: 0.6, 3: 0.78, 4: 1.0}
+DIMMER_STEPS = {1: 0.3, 2: 0.5, 3: 0.72, 4: 1.0}
 DIMMER_TOP = max(DIMMER_STEPS)
 
 # the house palette, as screens draw it (style.py); a look maps these to what it shows
@@ -34,6 +37,8 @@ ROLES = {"text": _INK, "dim text": _DIM, "accent": _AMBER, "rule": _LINE}
 # VFD level has its amber accent at about 4:1, so 4.5 cannot be the bar.
 READABLE = 3.0
 NEEDS = {"text": READABLE, "dim text": READABLE, "accent": READABLE}
+WCAG_FLARE = 0.05  # WCAG's allowance for room light on the screen (a lit room)
+DARK_FLARE = 0.005  # the same in a dark room, where the lower DIMMER steps are for
 TEXT_FROM = 100  # colours at least this bright (their brightest channel) are text and kept readable; darker ones
 # (rules, unlit marks) may dim further
 
@@ -66,10 +71,11 @@ def luminance(rgb) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-def contrast(a, b) -> float:
-    """The WCAG contrast ratio of two colours, 1 to 21."""
+def contrast(a, b, flare: float = WCAG_FLARE) -> float:
+    """The WCAG contrast ratio of two colours, 1 to 21. flare: the room's light on the screen (DARK_FLARE for a
+    dark room)."""
     la, lb = sorted((luminance(a), luminance(b)), reverse=True)
-    return (la + 0.05) / (lb + 0.05)
+    return (la + flare) / (lb + flare)
 
 
 class Look:
@@ -110,10 +116,15 @@ class Look:
         """How bright the light is at this DIMMER step, 0 to 1 (for the brightest parts)."""
         return DIMMER_STEPS[self.dimmer]
 
+    @property
+    def flare(self) -> float:
+        """The room light contrast is worked out with: a lit room at TOP, a dark one at the lower steps."""
+        return WCAG_FLARE if self.dimmer >= DIMMER_TOP else DARK_FLARE
+
     def factor(self, brightness: float) -> float:
-        """How much the DIMMER takes a part of this brightness (0 to 1) down: bright parts by the full step, dark
-        ones less, so dim text stays readable."""
-        return self.light ** max(0.0, min(1.0, brightness))
+        """How much the DIMMER takes a part of this brightness (0 to 1) down: every part by the same step, as a
+        real dimmer does (floored() then keeps text readable)."""
+        return self.light
 
     def set_dimmer(self, step: int) -> None:
         step = step if step in DIMMER_STEPS else DIMMER_TOP
@@ -145,12 +156,12 @@ class Look:
         if not text or f >= 1.0:
             return f
         bg = self.background()
-        if contrast(self.through(make(f)), bg) >= READABLE:
+        if contrast(self.through(make(f)), bg, self.flare) >= READABLE:
             return f
         lo, hi = f, 1.0
         for _ in range(12):
             mid = (lo + hi) / 2
-            if contrast(self.through(make(mid)), bg) >= READABLE:
+            if contrast(self.through(make(mid)), bg, self.flare) >= READABLE:
                 hi = mid
             else:
                 lo = mid
@@ -180,7 +191,7 @@ class Look:
     def readability(self) -> list[tuple[str, float, float]]:
         """(role, contrast against the background, least it needs) for text, dim text and accent."""
         bg = self.background()
-        return [(role, contrast(self.shown(ROLES[role]), bg), need) for role, need in NEEDS.items()]
+        return [(role, contrast(self.shown(ROLES[role]), bg, self.flare), need) for role, need in NEEDS.items()]
 
     def readable(self) -> bool:
         return all(ratio >= need for _role, ratio, need in self.readability())
