@@ -74,8 +74,9 @@ class Inside:
     def packs(self, sizes, roll):
         """Put the packs at these sizes (diameters, px) on the back, and bend again where they changed. roll(size)
         is the pack picture at that size."""
-        if sizes == self.sizes:
-            return
+        if sizes == self.sizes or (self.bake is not None and self.bake.busy):
+            return  # one change at a time, bent and shown before the next: a queue of them was merged into one bend of
+            # nearly the whole tape, which on the Brick fell further and further behind, so the packs looked stuck
         old, self.sizes = self.sizes, sizes
         places = [self._place(i, sizes[i] if old is None else max(sizes[i], old[i])) for i in (0, 1)]
         for place in places if old is not None else [self.behind.get_rect()]:

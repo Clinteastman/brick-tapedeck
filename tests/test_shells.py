@@ -262,7 +262,10 @@ def test_a_see_through_shell_bends_what_is_behind_it(tape):
     assert inside.view.get_at((x, y + 40)) == flat.get_at((x, y + 40))
 
 
-def test_when_a_pack_grows_only_its_part_is_bent_again_and_drawn(tape):
+def test_when_a_pack_grows_only_its_part_is_bent_again_and_drawn(tape, monkeypatch):
+    from tapedeck import cassette
+
+    monkeypatch.setattr(cassette, "BEND_MS", 0.01)  # a step a frame: the PC is many times quicker than the Brick
     tape.use("clear")
     label(tape)
     tape.draw(tape.screen, (16, 10), 0.1)
@@ -416,3 +419,29 @@ def test_a_new_song_waits_out_of_the_deck_while_its_see_through_shell_is_made(ri
     ui.now[0] += (DROP + LAY + PRESS) / FAST + 0.01
     ui.draw()
     assert ui.cassette.shell == "smoked-band" and ui.cassette.inside.settled
+
+
+def test_on_brick_speed_the_packs_keep_up_with_the_song(tape, monkeypatch):
+    """Chris: the tape on a see-through shell stopped going from one reel to the other. On the Brick a bend step
+    takes about 1.1 ms (0.9 a ms, measured), and the packs fell behind. Here the bake runs at that speed."""
+    from brick_ui import glass
+
+    real = glass.Bake.work
+
+    def brick(self, ms=3.0):
+        for _ in range(max(1, int(ms * 0.9))):
+            if not self.busy:
+                break
+            real(self, 0.0)
+        return self.busy
+
+    monkeypatch.setattr(glass.Bake, "work", brick)
+    tape.use("clear")
+    tape.inside.packs(tape._sizes(0.0), tape._roll)
+    tape.inside.bake.finish()
+    frames = 3 * 60 * 24  # a three minute song, at the reels' pace
+    worst = 0
+    for f in range(frames):
+        tape.move(tape.screen, (16, 10), f / frames)
+        worst = max(worst, *(abs(a - b) for a, b in zip(tape.inside.sizes, tape._sizes(f / frames))))
+    assert worst <= 16  # a step or two behind at most (at 3 ms a frame, 24 px and growing)

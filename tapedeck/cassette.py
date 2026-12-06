@@ -35,7 +35,7 @@ RED, CREAM, INK = (196, 64, 52), (240, 232, 214), (38, 34, 32)
 ORIGINAL = "original"  # the app's first tape, SideB's drawn shell
 PHOTO_HOLE = 64  # half the square round a photo shell's hub hole (the hole is 62 across the middle)
 PEN = (34, 44, 110)  # the ink the song is written on a strip in
-BEND_MS, FIRST_MS = 3, 8  # how long a frame may bend a see-through shell's inside for; more until its first bend
+BEND_MS, FIRST_MS = 8, 8  # ms a frame of bending: a pack step is about 250 ms of it on the Brick, so at 3 the packs fell behind
 
 
 def kinds(art):
