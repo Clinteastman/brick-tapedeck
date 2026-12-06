@@ -8,7 +8,19 @@ folder package/SideB.pak/resources. The picture files are unchanged. The app
 scales and layers them when it draws.
 
 The worn labels in art/labels are our own, made by tools/make_labels.py, and so are
-the deck, spools and sprockets in art/deck, made by tools/make_deck.py.
+the spools and their light in art/deck, made by tools/make_deck.py.
+
+The deck (art/deck/deck.jpg and deck-lit.jpg), its sprocket (art/deck/sprocket.png)
+and the tape shells, hubs and tape packs in art/shells were made with Google's Gemini
+image model, from our own drawings and prompts, and then cut and baked for the app by
+tools/make_shells.py. So were the shapes of the labels in art/labels-slit and
+art/labels-holes, which tools/make_labels.py cuts for those shells. Google claims no
+ownership of them. As far as any copyright exists in them, they are offered under the
+same MIT licence as the rest of Tape Deck.
+
+The handwriting font art/fonts/Caveat.ttf is Copyright 2014 The Caveat Project
+Authors (https://github.com/googlefonts/caveat), under the SIL Open Font License,
+Version 1.1 (see art/fonts/OFL.txt).
 The album cover seen in docs/demo.webp belongs to its owner.
 The code, screen layout and everything else here are original to Tape Deck and
 under the MIT licence (see LICENSE).

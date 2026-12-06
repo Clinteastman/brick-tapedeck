@@ -70,30 +70,54 @@ def stance(kind, seconds):
     return None
 
 
+DECKS = {"dark": "deck.jpg", "lit": "deck-lit.jpg"}  # the LIGHT option: the deck's well dark, or lit
+
+
 class Eject:
-    def __init__(self, art):
+    def __init__(self, art, light="dark"):
+        self._art = art
         self._loaded = self._deck = None
         self._shade = shade()
         self.kind = None
         self._began = 0.0
         self._tape = self._front = None
+        self._name = DECKS.get(light, DECKS["dark"])
         # read off the card ahead of time, as it is slow
-        threading.Thread(target=self._load, args=(art / "deck" / "deck.jpg",), daemon=True).start()
+        threading.Thread(target=self._load, args=(self._name,), daemon=True).start()
 
-    def _load(self, path):
+    def _load(self, name):
         try:
-            self._loaded = pygame.image.load(str(path))
+            self._loaded = (name, pygame.image.load(str(self._art / "deck" / name)))
         except (OSError, pygame.error):
             pass  # then there is nothing to show, and the tape just goes
+
+    def use(self, light):
+        """The deck for the LIGHT option. A change loads the other picture there and then."""
+        name = DECKS.get(light, DECKS["dark"])
+        if name != self._name:
+            self._name, self._loaded = name, None
+            self._load(name)
+            self._deck = None
+            self.prepare()
 
     @property
     def ready(self):
         return bool(self._loaded or self._deck)
 
+    @property
+    def deck(self):
+        """The deck picture, or None while it is still being read."""
+        self.prepare()
+        return self._deck
+
     def prepare(self):
         """Get the picture into the screen's own form, so that starting is quick."""
-        if self._loaded:
-            self._deck, self._loaded = ready(self._loaded, alpha=False), None
+        loaded = self._loaded
+        if loaded:
+            name, picture = loaded
+            self._loaded = None
+            if name == self._name:  # not one read before LIGHT was changed
+                self._deck = ready(picture, alpha=False)
 
     def start(self, kind, now):
         if self.ready:

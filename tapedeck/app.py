@@ -1,10 +1,12 @@
 """Which screen is showing and what each button does on it. No drawing here."""
 
 import time
+import zlib
 
 from brick_ui import settings
 
 from . import client as net
+from .cassette import ART, kinds
 from .client import split_base
 from .deck import Deck
 from .likes import Likes
@@ -29,6 +31,11 @@ BRICK = "@brick"
 DECK, SHELF, SEARCH, PLAYERS, OPTIONS = "deck", "shelf", "search", "players", "options"
 SETUP, EXTRAS, DISPLAY = "setup", "extras", "display"
 TAPES = {"real": "Real", "dots": "Dots", "icon": "Icon + cover"}  # the TAPE option: how the tape is drawn
+SHELLS = kinds(ART)  # the SHELL option: the shells there are, and Random, a shell picked by each song
+SHELL_CHOICES = {**SHELLS, "random": "Random"}
+SHELL_FIRST = "black-label"  # a plain cheap tape with a big paper label, as most were
+STICKERS = {"own": "Its own", "big": "Big cover art"}  # each shell's own label, or the big cover-art one on all
+LIGHTS = {"dark": "Dark", "lit": "Lit"}  # the deck's well: dark, or lit from a lamp above
 LIKE = ("Like", None, False)
 TRIAL = 20.0
 
@@ -520,12 +527,39 @@ class App:
         chosen = self.state.get("tape")
         return chosen if chosen in TAPES else "real"
 
+    @property
+    def shell(self):
+        """The SHELL option: a shell's name, or "random"."""
+        chosen = self.state.get("shell")
+        return chosen if chosen in SHELL_CHOICES else (SHELL_FIRST if SHELL_FIRST in SHELLS else next(iter(SHELLS)))
+
+    def shell_for(self, song):
+        """The shell a song's tape is in: the chosen one, or for Random one the song picks (always the same)."""
+        if self.shell != "random":
+            return self.shell
+        names = list(SHELLS)
+        return names[zlib.crc32(song.encode()) % len(names)]
+
+    @property
+    def sticker(self):
+        chosen = self.state.get("sticker")
+        return chosen if chosen in STICKERS else "own"
+
+    @property
+    def deck_light(self):
+        chosen = self.state.get("light")
+        return chosen if chosen in LIGHTS else "dark"
+
     def display_rows(self):
-        """The Display screen: brick-ui's LOOK, COLOUR and DIMMER, then this app's TAPE and Moving tape."""
+        """The Display screen: brick-ui's LOOK, COLOUR and DIMMER, then this app's TAPE, SHELL, STICKER, LIGHT and
+        Moving tape."""
         shared = settings.rows(self.display)
         return [
             *shared[:3],
             ("TAPE", TAPES[self.tape], "The tape: real, made of dots, or an icon and the cover"),
+            ("SHELL", SHELL_CHOICES[self.shell], "The real tape's shell. Random: one for each song"),
+            ("STICKER", STICKERS[self.sticker], "Each shell's own label, or the big cover-art label on all"),
+            ("LIGHT", LIGHTS[self.deck_light], "The deck's well: dark, or lit from a lamp above"),
             ("Moving tape", "On" if self.tape_moves else "Off", "It comes out of the deck, and goes back in"),
             *shared[3:],
         ]
@@ -540,10 +574,14 @@ class App:
             self.show(OPTIONS)
         elif button not in ("a", "left", "right"):
             return
-        elif name == "TAPE":
-            names = list(TAPES)
+        elif name in ("TAPE", "SHELL", "STICKER", "LIGHT"):
+            key, choices, now = {
+                "TAPE": ("tape", TAPES, self.tape), "SHELL": ("shell", SHELL_CHOICES, self.shell),
+                "STICKER": ("sticker", STICKERS, self.sticker), "LIGHT": ("light", LIGHTS, self.deck_light),
+            }[name]
+            names = list(choices)
             step = -1 if button == "left" else 1
-            self.state.set("tape", names[(names.index(self.tape) + step) % len(names)])
+            self.state.set(key, names[(names.index(now) + step) % len(names)])
         elif name == "Moving tape":
             self.state.set("tape_moves", not self.tape_moves)
         elif settings.press(self.display, settings.ROWS.index(name), button):
