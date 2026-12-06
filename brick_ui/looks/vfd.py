@@ -25,7 +25,8 @@ import math
 
 import pygame
 
-from .base import DIMMER_TOP, TEXT_FROM, Look, Preset
+from .. import areas
+from .base import DIMMER_TOP, TEXT_FROM, Look, Preset, blend_fill
 
 PHOSPHOR = (110, 255, 225)
 WARM = (255, 120, 50)
@@ -147,8 +148,13 @@ class Vfd(Look):
         self.mesh = None
         self.glass = None
         self.wires = None
-        self.glow = None  # the last glow, full size, added every frame
+        self.glow = None  # the last glow, half size, grown and added every frame
         self.glow_every = GLOW_EVERY
+        # kept between frames for partial finishes: the frame through the mesh, its 1/8 and 1/32 sizes (the far
+        # one already dimmed to FAR_GLOW), and the small glow (near + far + glass)
+        self._lit = self._near = self._far = self._comb = None
+        self._big = None  # the glow grown to full size, for whole frames
+        self.changes = 0
         self._frame = 0
 
     def map_colour(self, rgb: tuple) -> tuple:
@@ -203,6 +209,7 @@ class Vfd(Look):
         self.glass = glass_surface(max(1, w // NEAR_SHRINK), max(1, h // NEAR_SHRINK), self.glass_colour())
         self.wires = [pygame.Rect(0, y, w, 1) for y in range(WIRE_FIRST, h, WIRE_STEP)]
         self.glow = None
+        self._layers_ok = False
         self._size = (w, h)
 
     def set_colour(self, name: str) -> None:
@@ -222,37 +229,113 @@ class Vfd(Look):
                                    self.glass_colour())
 
     def changed(self) -> None:
-        self.glow = None
+        if not self._partial:
+            self.glow = None  # while partial finishes are in use the glow is always up to date
+        self.changes += 1  # the GPU finish redoes its glow when this moves
 
-    def finish(self, s: pygame.Surface) -> None:
-        """The light through the mesh, the glow around it, the glass behind it and the wires in front."""
+    GRID = FAR_SHRINK  # a partial finish works on 32 px cells, so every layer's cells line up
+    REACH = 40  # and rebuilds the finished pixels that far round them: the small glow's 4 px (32) and the half's (8)
+
+    def finish(self, s: pygame.Surface, changed=None) -> None:
+        """The light through the mesh, the glow around it, the glass behind it and the wires in front. With
+        changed (see Look.finish), only the parts those rects light are redone."""
         w, h = s.get_size()
         if self._size != (w, h):
             self.prepare((w, h))
+        rects = self.start(s, changed)
+        if rects is None:
+            self._whole(s)
+        else:
+            self._redo(s, rects)
+
+    def _whole(self, s: pygame.Surface) -> None:
+        w, h = s.get_size()
+        keep = self._partial
         s.blit(self.mesh, (0, 0), special_flags=pygame.BLEND_MULT)
         self._frame += 1
-        if self.glow is None or self._frame % self.glow_every == 0:
-            self.glow = self.make_glow(s)
-        s.blit(self.glow, (0, 0), special_flags=pygame.BLEND_ADD)
-        keep = round(255 * (1 - WIRE_DIM))
-        for rect in self.wires:
-            s.fill((keep, keep, keep), rect, special_flags=pygame.BLEND_MULT)
-            s.fill((self.wire_light(),) * 3, rect, special_flags=pygame.BLEND_ADD)
+        if keep or self.glow is None or self._frame % self.glow_every == 0:
+            if keep:
+                self._lit = s.copy()
+            self._near = pygame.transform.smoothscale(pygame.transform.scale(s, (w // 2, h // 2)),
+                                                      (w // NEAR_SHRINK, h // NEAR_SHRINK))
+            self._far = pygame.transform.smoothscale(self._near, (max(1, w // FAR_SHRINK), max(1, h // FAR_SHRINK)))
+            v2 = round(255 * FAR_GLOW)
+            blend_fill(self._far, (v2, v2, v2), pygame.BLEND_MULT)
+            self._comb = self._combined(self._near.get_rect())
+            self.glow = areas.up(self._comb, NEAR_SHRINK // 2, 1, pygame.Rect(0, 0, w // 2, h // 2))
+            self._big = pygame.transform.scale(self.glow, (w, h))  # kept for the frames that reuse the glow
+            self._layers_ok = keep
+        s.blit(self._big, (0, 0), special_flags=pygame.BLEND_ADD)
+        self._wires(s, s.get_rect())
+
+    def _combined(self, c: pygame.Rect) -> pygame.Surface:
+        """Part c of the small glow (1/8 size): the near glow, the far glow grown onto it, and the glass."""
+        v1 = round(255 * NEAR_GLOW)
+        out = self._near.subsurface(c).copy()
+        blend_fill(out, (v1, v1, v1), pygame.BLEND_MULT)
+        out.blit(areas.up(self._far, FAR_SHRINK // NEAR_SHRINK, 1, c), (0, 0), special_flags=pygame.BLEND_ADD)
+        out.blit(self.glass, (0, 0), c, special_flags=pygame.BLEND_ADD)
+        return out
+
+    def _redo(self, s: pygame.Surface, rects) -> None:
+        """Redo only what the changed rects light. The layers kept from the last frame (the frame through the
+        mesh, its 1/8 and 1/32 sizes, the small glow and the half-size glow) are brought up to date under each
+        rect, lined up on 32 px cells so every layer's cells match; then the finished pixels are rebuilt in each
+        rect grown by the glow's reach (40 px)."""
+        bounds = s.get_rect()
+        cells = []
+        for r in rects:
+            self._lit.blit(s, r, r)
+            self._lit.blit(self.mesh, r, r, special_flags=pygame.BLEND_MULT)
+            cells.append(areas.aligned(r, FAR_SHRINK, bounds))
+        cells = areas.merge(cells, tight=True)
+        v2 = round(255 * FAR_GLOW)
+        for a in cells:
+            half = pygame.transform.scale(self._lit.subsurface(a), (a.w // 2, a.h // 2))
+            near = areas.scaled(a, NEAR_SHRINK)
+            pygame.transform.smoothscale(half, near.size, self._near.subsurface(near))
+            far = areas.scaled(a, FAR_SHRINK)
+            pygame.transform.smoothscale(self._near.subsurface(near), far.size, self._far.subsurface(far))
+            blend_fill(self._far, (v2, v2, v2), pygame.BLEND_MULT, far)
+        n = FAR_SHRINK // NEAR_SHRINK
+        small = self._near.get_rect()
+        combs = areas.merge((areas.grown(areas.scaled(a, NEAR_SHRINK), n, small) for a in cells), tight=True)
+        for c in combs:
+            self._comb.blit(self._combined(c), c)
+        m = NEAR_SHRINK // 2
+        halfb = self.glow.get_rect()
+        halves = (areas.grown(pygame.Rect(c.x * m, c.y * m, c.w * m, c.h * m), m, halfb) for c in combs)
+        for hr in areas.merge(halves, tight=True):
+            self.glow.blit(areas.up(self._comb, m, 1, hr), hr)
+            g = pygame.Rect(hr.x * 2, hr.y * 2, hr.w * 2, hr.h * 2)
+            s.blit(self._lit, g, g)
+            s.blit(pygame.transform.scale(self.glow.subsurface(hr), g.size), g, special_flags=pygame.BLEND_ADD)
+            self._wires(s, g)
 
     def make_glow(self, s: pygame.Surface) -> pygame.Surface:
-        """The glow of a frame (already through the mesh) plus the glass, full size, to add to it."""
+        """The glow of a frame (already through the mesh) plus the glass, full size, to add to it. Works it out
+        afresh; the look's own kept layers are left alone."""
         w, h = s.get_size()
-        half = pygame.transform.scale(s, (w // 2, h // 2))
-        near = pygame.transform.smoothscale(half, (w // NEAR_SHRINK, h // NEAR_SHRINK))
+        if self._size != (w, h):
+            self.prepare((w, h))
+        near = pygame.transform.smoothscale(pygame.transform.scale(s, (w // 2, h // 2)),
+                                            (w // NEAR_SHRINK, h // NEAR_SHRINK))
         far = pygame.transform.smoothscale(near, (max(1, w // FAR_SHRINK), max(1, h // FAR_SHRINK)))
         v1, v2 = round(255 * NEAR_GLOW), round(255 * FAR_GLOW)
-        near.fill((v1, v1, v1), special_flags=pygame.BLEND_MULT)
-        far.fill((v2, v2, v2), special_flags=pygame.BLEND_MULT)
-        grow(near, far, FAR_SHRINK // NEAR_SHRINK)
+        blend_fill(far, (v2, v2, v2), pygame.BLEND_MULT)
+        blend_fill(near, (v1, v1, v1), pygame.BLEND_MULT)
+        near.blit(areas.up(far, FAR_SHRINK // NEAR_SHRINK, 1, near.get_rect()), (0, 0), special_flags=pygame.BLEND_ADD)
         near.blit(self.glass, (0, 0), special_flags=pygame.BLEND_ADD)
-        half = pygame.Surface((w // 2, h // 2))  # smooth to half size; nearest the last 2x (4x showed steps)
-        grow(half, near, NEAR_SHRINK // 2)
+        half = areas.up(near, NEAR_SHRINK // 2, 1, pygame.Rect(0, 0, w // 2, h // 2))
         return pygame.transform.scale(half, (w, h))
+
+    def _wires(self, s: pygame.Surface, area: pygame.Rect) -> None:
+        keep = round(255 * (1 - WIRE_DIM))
+        for rect in self.wires:
+            rect = rect.clip(area)
+            if rect.h:
+                blend_fill(s, (keep, keep, keep), pygame.BLEND_MULT, rect)
+                blend_fill(s, (self.wire_light(),) * 3, pygame.BLEND_ADD, rect)
 
 
 def grow(onto: pygame.Surface, small: pygame.Surface, n: int) -> None:

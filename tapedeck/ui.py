@@ -153,8 +153,10 @@ class UI:
     def frame(self, display):
         """Draw what changed onto the display, finished in the look. Returns True for all of it, or a list of places.
 
-        The plain look at full light draws straight onto the display. Other looks are laid over the whole frame, so
-        the screens are drawn on a canvas of their own and each frame is copied out and finished."""
+        The plain look at full light draws straight onto the display. Other looks are laid over the frame, so the
+        screens are drawn on a canvas of their own; the places that changed are copied out and the look redoes only
+        what they affect (brick-ui's partial frames). The look's glow can reach a little past a place, so a list
+        of places is not all that changed on the display: show it whole."""
         if self.app.look is not self.look:
             self.look = self.p.look = self.app.look
         direct = self.look.name == "plain" and self.look.light >= 1.0
@@ -170,29 +172,28 @@ class UI:
         places = self.draw()
         if direct or not places:
             return places
+        return self._finish(display, places)
+
+    def _finish(self, display, places):
+        """Copy the places drawn on the canvas onto the display and lay the look over them (all of it for True)."""
+        f = self._finisher
+        if f is None or f.s is not display:
+            f = self._finisher = Painter(display, self.look, partial=True)
+            places = True  # a new finisher starts from a whole frame
+        f.look = self.look
         if places is True:
             self.look.changed()
-        display.blit(self.screen, (0, 0))
-        whole, shaped = self._true_colours()
-        for rect in shaped:
-            display.fill((0, 0, 0), rect)  # the look shows its own background there, with no glow off the tape
-        if self._finisher is None or self._finisher.s is not display:
-            self._finisher = Painter(display, self.look)
-        f = self._finisher
-        f.look = self.look
-        f.kept = whole
-        f.finish()
-        light = round(255 * self.look.light)
-        for rect in whole:
-            if light < 255:  # the light behind the pictures dims too
-                display.fill((light, light, light), rect, special_flags=pygame.BLEND_MULT)
-        for rect in shaped:
-            piece = self.screen.subsurface(rect).copy()
-            if light < 255:
-                piece.fill((light, light, light), special_flags=pygame.BLEND_MULT)
-            piece.set_colorkey((0, 0, 0))  # its holes and corners show the look behind
-            display.blit(piece, rect)
-        return True
+            display.blit(self.screen, (0, 0))
+        else:
+            for place in places:
+                display.blit(self.screen, place, place)
+        _whole, shaped = self._true_colours()
+        for rect in shaped:  # the look shows its own background there, with no glow off the tape
+            for place in [rect] if places is True else places:
+                display.fill((0, 0, 0), rect.clip(place))
+        self._on_top(None, places, f)
+        f.finish(None if places is True else places)
+        return places
 
     def show(self, screen):
         """Draw what changed and show it on brick-ui's Screen. Returns what frame() returns.
@@ -205,9 +206,8 @@ class UI:
             if places and screen.real is not None:  # a screen of another size: scaled to fit
                 screen.real.fill((0, 0, 0))
                 pygame.transform.smoothscale(screen.surface, screen.box.size, screen.real.subsurface(screen.box))
-                places = True
-            if places is True:
-                pygame.display.flip()
+            if places is True or (places and (screen.real is not None or self.screen is not screen.surface)):
+                pygame.display.flip()  # all of it: scaled, or a look whose glow reaches past the places
             elif places:
                 pygame.display.update(places)
             return places
@@ -225,38 +225,51 @@ class UI:
         screen.show(self.p, changed=None if places is True else places)
         return places
 
-    def _on_top(self, screen, places):
-        """Put the true-colour parts on top of the look for this frame, remaking a picture only where it changed."""
+    def _on_top(self, screen, places, painter=None):
+        """Put the true-colour parts on top of the look for this frame, remaking a picture only where it changed.
+        screen: brick-ui's Screen on the GPU path (a changed picture's texture is updated in place), else None.
+        painter: the Painter that finishes the frame (self.p by default)."""
+        painter = painter or self.p
         if self.look.name == "plain" and self.look.light >= 1.0:  # the frame is shown as drawn: nothing to add
             whole, shaped = [], []
         else:
             whole, shaped = self._true_colours()
-        wanted = [(t, False) for r in whole for t in tiles(r)] + [(t, True) for r in shaped for t in tiles(r)]
+        size = 128 if screen is not None else 4096  # squares on the GPU (each its own texture), else one a rect
+        wanted = [(t, False) for r in whole for t in tiles(r, size)] + [(t, True) for r in shaped for t in tiles(r, size)]
         light = round(255 * self.look.light)
         old = {(tuple(r), see): surf for r, see, surf in self._tops}
         tops = []
         for rect, see in wanted:
             surf = old.pop((tuple(rect), see), None)
-            if surf is None or places is True:
-                if surf is not None:
-                    screen.forget(surf)
-                surf = pygame.Surface(rect.size, pygame.SRCALPHA, 32)
+            if surf is None:
+                if screen is not None:
+                    surf = pygame.Surface(rect.size, pygame.SRCALPHA, 32)
+                else:  # a colour-keyed copy: much quicker to blit on the Brick's CPU than per-pixel alpha
+                    surf = pygame.Surface(rect.size, 0, painter.s)
+                    if see:
+                        surf.set_colorkey((0, 0, 0))
                 self._paint(surf, rect, rect, see, light)
+            elif places is True:
+                self._paint(surf, rect, rect, see, light)
+                if screen is not None:
+                    screen.changed(surf)  # its texture is updated in place, not made again
             elif rect.collidelist(places) >= 0:
-                screen.forget(surf)  # its pixels change: sent to the GPU again
-                for place in places:
-                    part = rect.clip(place)
-                    if part.w and part.h:
-                        self._paint(surf, rect, part, see, light)
+                parts = [part for part in (rect.clip(place) for place in places) if part.w and part.h]
+                for part in parts:
+                    self._paint(surf, rect, part, see, light)
+                if screen is not None:
+                    screen.changed(surf, [part.move(-rect.x, -rect.y) for part in parts])
             tops.append((rect, see, surf))
-            self.p.over.append(_ontop.Picture(surf, rect))
-        for surf in old.values():
-            screen.forget(surf)
+            painter.over.append(_ontop.Picture(surf, rect))
+        if screen is not None:
+            for surf in old.values():
+                screen.forget(surf)
         self._tops = tops
 
     def _paint(self, surf, rect, part, see_through, light):
         """Copy the frame's pixels in part (inside rect, where surf goes) onto surf, dimmed to the light; black is
-        see-through if see_through (the tape's holes and corners show the look behind)."""
+        see-through if see_through (the tape's holes and corners show the look behind): clear on a surf with alpha,
+        its colour key on one without."""
         rgb = pygame.Surface(part.size, 0, 24)
         rgb.blit(self.screen, (0, 0), part)
         if light < 255:

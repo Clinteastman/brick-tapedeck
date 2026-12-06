@@ -56,8 +56,11 @@ TOAST_S = 5.0
 # chips
 CHIP_H, CHIP_PAD, CHIP_GAP = 24, 8, 8
 
-# frame rates (tape deck power.py): moving, reels, at rest, screen dark
-FPS_MOVING, FPS_REELS, FPS_REST, FPS_DARK = 30, 24, 15, 6
+# frame rates (tape deck power.py). FRAME_RATE is the one cap for moving screens: the Pacer's default. 30 keeps
+# the CPU (and the battery) low; an app that wants the headroom sets brick_ui.style.FRAME_RATE = 60 before making
+# its Pacer, or passes Pacer(fps=60). FPS_MOVING is the same number, kept for older apps.
+FRAME_RATE = 30
+FPS_MOVING, FPS_REELS, FPS_REST, FPS_DARK = FRAME_RATE, 24, 15, 6
 
 # hold to confirm
 HOLD_S = 2.0

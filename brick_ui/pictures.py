@@ -72,12 +72,43 @@ def picture(name: str):
     return add
 
 
+_STILL: dict = {}
+
+
 def pictogram(p: Painter, name: str, cx: int, cy: int, size: int, colour=INK, data=None, on: bool = True,
               t: float = 0.0) -> None:
-    """A line picture by name. Unknown names draw nothing."""
+    """A line picture by name. Unknown names draw nothing. An off picture is still, so it is drawn once into a
+    layer (per look, COLOUR, DIMMER, size, colour and data) and only blitted after that: on the first screen that
+    is 8 of the 9 pictures, most of its drawing time."""
     fn = PICTURES.get(name)
-    if fn:
+    if not fn:
+        return
+    if on:
         fn(Pen(p, cx, cy, size, colour, on, t), data)
+        return
+    look = p.look
+    key = (name, size, tuple(colour[:3]), repr(data), look.name, look.preset.name, look.dimmer, id(look))
+    got = _STILL.get(key)
+    if got is None:
+        if len(_STILL) > 64:
+            _STILL.clear()
+        import pygame
+
+        half = size  # pictures reach a little past -1..1
+        layer = pygame.Surface((2 * half + 1, 2 * half + 1))
+        layer.fill(_KEY)
+        fn(Pen(Painter(layer, look), half, half, size, colour, False, 0.0), data)
+        layer.set_colorkey(_KEY)
+        box = layer.get_bounding_rect()
+        # cut to what was drawn, and blitted as a colour key with RLE: on the Brick's CPU that is a quick copy of
+        # the drawn pixels, where a whole alpha layer cost more than drawing the lines again
+        tight = layer.subsurface(box).copy()
+        tight.set_colorkey(_KEY, pygame.RLEACCEL)
+        got = _STILL[key] = (tight, box.x - half, box.y - half)
+    p.s.blit(got[0], (cx + got[1], cy + got[2]))
+
+
+_KEY = (255, 0, 254)  # a colour no look draws, for the see-through part of a still picture
 
 
 @picture("lens")  # cards in a list; the lens moves along them (FM-1: Discover)
