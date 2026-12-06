@@ -6,7 +6,7 @@ import zlib
 from brick_ui import settings
 
 from . import client as net
-from .cassette import ART, kinds
+from .cassette import ART, ORIGINAL, kinds
 from .client import split_base
 from .deck import Deck
 from .likes import Likes
@@ -33,7 +33,7 @@ SETUP, EXTRAS, DISPLAY = "setup", "extras", "display"
 TAPES = {"real": "Real", "dots": "Dots", "icon": "Icon + cover"}  # the TAPE option: how the tape is drawn
 SHELLS = kinds(ART)  # the SHELL option: the shells there are, and Random, a shell picked by each song
 SHELL_CHOICES = {**SHELLS, "random": "Random"}
-SHELL_FIRST = "black-label"  # a plain cheap tape with a big paper label, as most were
+SHELL_FIRST = ORIGINAL  # the tape as it was in 1.2.0, until another is chosen
 STICKERS = {"art": "Artwork", "real": "Real label"}  # the artwork label on every shell, or each shell's real one
 LIKE = ("Like", None, False)
 TRIAL = 20.0

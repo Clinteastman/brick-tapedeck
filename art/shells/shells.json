@@ -1,19 +1,6 @@
 {
  "shells": [
   {
-   "name": "black-label",
-   "file": "02-black-label",
-   "caption": "Black, big label",
-   "window": "standard",
-   "label": "art",
-   "tape": "brown",
-   "liner": [
-    58,
-    58,
-    62
-   ]
-  },
-  {
    "name": "black-matte",
    "file": "03-black-matte",
    "caption": "Black matte",

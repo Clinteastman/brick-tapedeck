@@ -148,7 +148,9 @@ def test_random_gives_each_song_its_own_shell_and_always_the_same_one(rig):
 def test_unknown_options_fall_back(rig):
     for key, value in (("shell", "gone"), ("sticker", "gone")):
         rig.app.state.set(key, value)
-    assert (rig.app.shell, rig.app.sticker) == ("black-label", "art")
+    assert (rig.app.shell, rig.app.sticker) == (ORIGINAL, "art")
+    rig.app.state.set("shell", "black-label")  # a shell that has gone (Chris did not like it): the 1.2.0 tape
+    assert rig.app.shell == ORIGINAL and rig.app.shell_for("Song|Artist|Album") == ORIGINAL
 
 
 def test_the_display_rows_step_shell_and_sticker(rig):
@@ -178,10 +180,10 @@ def test_the_playing_screen_redraws_when_the_shell_changes(rig):
     rig.play("den", "library://album/album0")
     ui = UI(rig.app, pygame.display.set_mode((W, H)), ART)
     rig.until(lambda: ui.eject.ready)
-    rig.app.state.set("shell", "black-label")
+    rig.app.state.set("shell", "black-matte")
     ui.draw()
     black = pygame.image.tobytes(ui.screen, "RGB")
-    assert ui.cassette.shell == "black-label"
+    assert ui.cassette.shell == "black-matte"
     rig.app.state.set("shell", "white")
     ui.draw()
     assert ui.cassette.shell == "white" and pygame.image.tobytes(ui.screen, "RGB") != black
@@ -192,10 +194,10 @@ def test_on_the_gpu_path_a_shell_has_holes_and_the_reels_show_through_them(gpu):
     from tapedeck.ui import TAPE_AT
 
     ui, screen = gpu
-    ui.app.state.set("shell", "black-label")
+    ui.app.state.set("shell", "black-matte")
     ui.show(screen)
     c = ui.cassette
-    assert c.shell == "black-label"
+    assert c.shell == "black-matte"
     assert c.front.get_at(c.windows[0].center).a < 120  # the mask cut a hole in the JPEG front
     assert c.front.get_at((2, 2)).a < 120  # and its round corners: no grey square of the JPEG past the shell
     assert c._spun and all(t.get_at((x, y)).a == 255 for t in c._spun.values() for x, y in ((2, 2), (t.get_width() // 2, t.get_height() // 2)))
@@ -230,7 +232,7 @@ def test_none_of_the_deck_shows_beside_a_solid_tape():
 
 
 def test_there_are_see_through_shells_clear_smoked_and_metal():
-    assert {"clear", "smoked-band", "metal-view"} <= set(SEE) and len(SOLID) == 9
+    assert {"clear", "smoked-band", "metal-view"} <= set(SEE) and len(SOLID) == 8 and "black-label" not in SPECS
 
 
 @pytest.mark.parametrize("name", SEE)
@@ -342,7 +344,7 @@ def test_bending_while_the_tape_is_not_on_view_draws_the_reels_again(tape, monke
 
 
 def test_a_see_through_shell_is_made_in_the_background_before_it_goes_on(tape):
-    tape.use("black-label")
+    tape.use("black-matte")
     tape.prepare("smoked-band")
     tape.prepare("smoked-band")  # once
     thread, _ = tape._making["smoked-band"]
@@ -356,7 +358,7 @@ def test_a_see_through_shell_is_made_in_the_background_before_it_goes_on(tape):
 
 
 def test_a_see_through_shell_made_for_nothing_is_let_go(tape):
-    tape.use("black-label")
+    tape.use("black-matte")
     tape.prepare("smoked-band")
     tape.prepare("clear")  # the song changed while it was being made: one at a time
     assert list(tape._making) == ["smoked-band"]

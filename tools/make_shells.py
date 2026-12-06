@@ -29,9 +29,9 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 ROOT = Path(__file__).resolve().parent.parent
 ART = ROOT / "art"
 
-# the solid shells, in the order SHELL shows them: name, caption, window, label it came with
+# the solid shells, in the order SHELL shows them: name, caption, window, label it came with. No shiny
+# black with a big label: Chris, 6 Dec 2026
 SOLID = [
-    ("black-label", "Black, big label", "standard", "art"),
     ("black-matte", "Black matte", "standard", "art"),
     ("black-ribbed", "Black, ribbed", "standard", "art"),
     ("navy", "Navy", "standard", "art"),
@@ -42,7 +42,7 @@ SOLID = [
     ("red", "Red", "standard", "art"),
 ]
 WINDOW_RECTS = {"standard": (380, 203, 236, 124)}  # no small windows, and none with only the hub holes: Chris, 6 Dec 2026
-DARK = {"black-label", "black-matte", "black-ribbed", "black", "navy", "slate"}
+DARK = {"black-matte", "black-ribbed", "black", "navy", "slate"}
 LIFT = 27  # how far the dark shells' shadows come up, at black (none at white): their body to 1.2.0's tone
 TAPE_AT = (16, 10)  # where the tape sits on the deck picture
 
