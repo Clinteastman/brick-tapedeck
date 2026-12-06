@@ -235,3 +235,20 @@ def test_on_the_gpu_path_a_shell_has_holes_and_the_reels_show_through_them(gpu):
     assert screen.surface.get_at(c.windows[0].move(TAPE_AT).center).a == 255  # solid on the frame the GPU is sent
     jpeg = pixels.ready(pygame.Surface((2, 2), 0, 24))
     assert jpeg.get_flags() & pygame.SRCALPHA
+
+
+@pytest.mark.parametrize("name", ["deck.jpg", "deck-lit.jpg"])
+def test_the_deck_shows_the_same_either_side_of_the_tape(name):
+    deck = pygame.image.load(str(ART / "deck" / name))
+    w, h = deck.get_size()
+
+    def light(x0):
+        side = pygame.image.tobytes(deck.subsurface((x0, 0, 16, h)), "RGB")
+        return sum(side) / len(side)
+
+    left, right = light(0), light(w - 16)  # the 16 px strips beside the tape at rest
+    assert abs(left - right) < 6
+
+
+def test_every_shell_has_pale_hubs_that_show_against_it():
+    assert {s["hub"] for s in INFO["shells"]} == {"white"}

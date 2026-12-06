@@ -47,7 +47,10 @@ SOLID = [
     ("red", "Red", "standard", "art"),
 ]
 WINDOW_RECTS = {"standard": (380, 203, 236, 124), "slit": (440, 254, 112, 20), "holes": None}
-SPROCKET_R = 36
+SPROCKET_R = 42  # big enough to read as the reel's middle, as 1.2.0's did
+DARK = {"black-label", "black-matte", "black-ribbed", "black", "black-hi", "navy", "slate"}
+LIFT = 24  # how far the dark shells' shadows come up, at black (none at white): toward 1.2.0's tone
+EDGE = 40  # columns at each side of the deck matched, darker side kept, so its rims are even
 
 
 def main(concepts):
@@ -67,8 +70,8 @@ def main(concepts):
     shells_out.mkdir(exist_ok=True)
 
     # the deck, dark and lit, as chosen
-    shutil.copyfile(concepts / "deck" / "deck-ab.jpg", ART / "deck" / "deck.jpg")
-    shutil.copyfile(concepts / "deck" / "deck-ab-lit.jpg", ART / "deck" / "deck-lit.jpg")
+    for src, out in (("deck-ab.jpg", "deck.jpg"), ("deck-ab-lit.jpg", "deck-lit.jpg")):
+        even_edges(np, Image, concepts / "deck" / src, ART / "deck" / out)
 
     # the sprocket: the photo cut out at the app's size, with no light of its own (the app adds one that stays still)
     sp = D.PhotoSprocket(concepts / "deck" / "photos" / "sprocket-2.jpg")
@@ -76,9 +79,11 @@ def main(concepts):
                         lambda rgb, r: np.clip((rgb.mean(2) - 22) / 28, 0, 1) * np.clip(SPROCKET_R + 0.5 - r, 0, 1)),
               ART / "deck" / "sprocket.png", Image)
 
-    # hubs and packs
+    # hubs and packs: pale hubs only, as 1.2.0 had (black ones vanished into black shells)
     hubs = P.hubs()
     for kind, hub in hubs.items():
+        if kind != "white":
+            continue
         def hub_alpha(rgb, r, hub=hub):
             a = np.clip(P.HUB_PX - r + 0.5, 0, 1)
             hole = np.clip((rgb.min(2) - 218) / 18, 0, 1) * (r < P.HUB_PX * 0.62)
@@ -102,6 +107,8 @@ def main(concepts):
             M.print_shell(surf, extra["print"], window)
             rgb = pygame.surfarray.array3d(surf).transpose(1, 0, 2).astype(np.float32)
             alpha = pygame.surfarray.array_alpha(surf).T.astype(np.float32) / 255
+        if name in DARK:
+            rgb = rgb + LIFT * (1 - np.clip(rgb, 0, 255) / 255) ** 2
         stem = f"{n:02d}-{name}"
         Image.fromarray(np.clip(rgb, 0, 255).round().astype("uint8")).save(shells_out / f"{stem}.jpg", quality=90)
         white = np.full(rgb.shape, 255, np.uint8)
@@ -110,7 +117,7 @@ def main(concepts):
         info["shells"].append({
             "name": name, "file": stem, "caption": caption, "window": window, "label": label,
             "tape": "black" if extra.get("tape") == M.BLACK else "brown",
-            "hub": "white" if name in MP.WHITE_HUBS else "black",
+            "hub": "white",
             "liner": list(material.get("liner", M.DARK_LINER)),
         })
         print(f"{stem}: shape fit {fit:.2f}")
@@ -126,6 +133,19 @@ def main(concepts):
     total = sum(p.stat().st_size for p in shells_out.rglob("*")) + sum(
         p.stat().st_size for w in ("slit", "holes") for p in (ART / f"labels-{w}").glob("*"))
     print("art/shells and the label sets:", total // 1024, "KB")
+
+
+def even_edges(np, Image, src, out):
+    """The deck picture with its brighter side edge toned down to the other side's, column by column, so the strip
+    either side of the tape matches (the right rim was lit, the left in shadow)."""
+    a = np.asarray(Image.open(src).convert("RGB")).astype(np.float32)
+    light = a.mean(axis=(0, 2))
+    for i in range(EDGE):
+        left, right = i, a.shape[1] - 1 - i
+        k = (min(light[left], light[right]) + 1) / (np.array([light[left], light[right]]) + 1)
+        a[:, left] *= k[0]
+        a[:, right] *= k[1]
+    Image.fromarray(np.clip(a, 0, 255).round().astype("uint8")).save(out, quality=90)
 
 
 def cut_round(np, P, src, cx, cy, scale, radius, alpha):

@@ -79,7 +79,7 @@ class Cassette:
         load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
         self._sideb_roll = self._roll_art = load("taperoll")
         turning = lambda n, size: pygame.transform.smoothscale(ready(pygame.image.load(str(art / "deck" / f"{n}.png"))), (self._s(size),) * 2)  # noqa: E731
-        self._parts = {"spool": turning("spool", 120), "sprocket": turning("sprocket", 72), "light": turning("light", 120)}
+        self._parts = {"spool": turning("spool", 120), "sprocket": turning("sprocket", 84), "light": turning("light", 120)}
         self._turned = {}
         self._rolls = {}
         self._labels = {}
