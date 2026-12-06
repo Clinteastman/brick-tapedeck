@@ -353,3 +353,16 @@ def test_a_see_through_shell_is_made_in_the_background_before_it_goes_on(tape):
     tape.prepare("smoked-band")  # already made: nothing to do
     tape.prepare("white")  # a solid shell: nothing to make
     assert not tape._making
+
+
+def test_a_see_through_shell_made_for_nothing_is_let_go(tape):
+    tape.use("black-label")
+    tape.prepare("smoked-band")
+    tape.prepare("clear")  # the song changed while it was being made: one at a time
+    assert list(tape._making) == ["smoked-band"]
+    tape._making["smoked-band"][0].join()
+    tape.prepare("clear")  # smoked-band is not wanted now: let go, and clear is made
+    assert list(tape._making) == ["clear"]
+    tape._making["clear"][0].join()
+    tape.prepare("white")  # a solid shell now: the made clear is let go too
+    assert not tape._making and not tape._insides

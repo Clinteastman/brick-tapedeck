@@ -167,9 +167,11 @@ class Cassette:
 
     def prepare(self, shell):
         """The tape is about to go in this shell: start making its inside now, in the background (most of it is
-        loading pictures and blits, which let the frames go on)."""
+        loading pictures and blits, which let the frames go on). One is made at a time, and one made for a shell
+        that is no longer wanted (the song changed again) is let go, so they do not pile up."""
+        self._making = {k: v for k, v in self._making.items() if k == shell or v[0].is_alive()}
         spec = self._specs.get(shell)
-        if not spec or not spec.get("glass") or shell in self._insides or shell in self._making:
+        if not spec or not spec.get("glass") or shell in self._insides or self._making:
             return
         out = []
 
