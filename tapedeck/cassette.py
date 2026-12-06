@@ -72,7 +72,7 @@ class Cassette:
         try:
             self._info = json.loads((art / "shells" / "shells.json").read_bytes())
         except (OSError, ValueError):
-            self._info = {"shells": [], "windows": {}, "patches": {}}
+            self._info = {"shells": [], "windows": {}}
         self._specs = {s["name"]: s for s in self._info["shells"]}
         self._fronts = {}  # shell name: its front, kept for a shell or two
         self._pens = {}
@@ -99,9 +99,9 @@ class Cassette:
         self.shell = self.sticker = None
         self.use(ORIGINAL)
 
-    def use(self, shell, sticker="own"):
-        """Put the tape in this shell, with its own label ("own") or the big cover-art label ("big"). Returns
-        whether anything changed; then the label must be set again."""
+    def use(self, shell, sticker="art"):
+        """Put the tape in this shell, with the artwork label ("art") or the shell's own real label ("real").
+        Returns whether anything changed; then the label must be set again."""
         if shell not in self._specs:
             shell = ORIGINAL
         if (shell, sticker) == (self.shell, self.sticker):
@@ -188,23 +188,14 @@ class Cassette:
         return pygame.Rect(self._s(x), self._s(y), self._s(w), self._s(h))
 
     def _layers(self, look):
-        """The shape, wear and shadow pictures for one label, loaded when first needed. A shell whose window is
-        not the standard one has its own shape and shadow, and its own wear round the window."""
+        """The shape, wear and shadow pictures for one label, loaded when first needed."""
         if look not in self._labels:
             if len(self._labels) > 2:
                 self._labels.clear()
             stage, n, flip = look
-            window = self._spec["window"] if self._spec else "standard"
-            own = self._folder / f"labels-{window}"
             out = []
             for name in ("shape", "wear", "under"):
-                folder = self._folder / "labels" if window == "standard" or name == "wear" else own
-                img = ready(pygame.image.load(str(folder / f"{name}{stage}{n}.png")))
-                if name == "wear" and window != "standard":
-                    patch = ready(pygame.image.load(str(own / f"{name}{stage}{n}.png")))
-                    x, y, w, h = self._info["patches"][window]
-                    img.fill((0, 0, 0, 0), (x, y, w, h))
-                    img.blit(patch, (x, y), special_flags=pygame.BLEND_RGBA_ADD)  # in place of what was there
+                img = ready(pygame.image.load(str(self._folder / "labels" / f"{name}{stage}{n}.png")))
                 img = pygame.transform.smoothscale(img, self.face)
                 out.append(pygame.transform.flip(img, flip, False) if flip else img)
             self._labels[look] = out
@@ -215,9 +206,9 @@ class Cassette:
 
         cover is a picture the size of self.face, or None for a plain printed label.
         The older the music, the more worn the label. A liked song has a heart stuck on it. A shell that came with
-        only a paper strip has the song written on that instead, unless the sticker is the big label.
+        only a paper strip has the song written on that instead, if its real label is chosen.
         """
-        if self._spec and self._spec["label"] == "strip" and self.sticker != "big":
+        if self._spec and self._spec["label"] == "strip" and self.sticker == "real":
             front = self._shell.copy()
             self._strip(front, title, sub, fit)
             self._liked(front, liked)

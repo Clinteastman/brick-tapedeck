@@ -66,19 +66,6 @@
    ]
   },
   {
-   "name": "black-hi",
-   "file": "08-black-hi",
-   "caption": "Black hi-end",
-   "window": "holes",
-   "label": "strip",
-   "tape": "black",
-   "liner": [
-    58,
-    58,
-    62
-   ]
-  },
-  {
    "name": "grey",
    "file": "09-grey",
    "caption": "Grey",
@@ -435,8 +422,7 @@
    203,
    236,
    124
-  ],
-  "holes": null
+  ]
  },
  "strip": [
   150,
@@ -449,13 +435,5 @@
   352,
   760,
   414
- ],
- "patches": {
-  "holes": [
-   298,
-   84,
-   294,
-   249
-  ]
- }
+ ]
 }

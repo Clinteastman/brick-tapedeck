@@ -49,17 +49,17 @@ def test_every_shell_has_its_pictures():
         if s.get("glass"):
             for name in (s["back"], s["veil"], s["light"], *(f"{s['name']}-{m}.png" for m in MAPS)):
                 assert (shells / "glass" / name).is_file(), name
-    for window in ("holes",):
-        assert {p.name for p in (ART / f"labels-{window}").glob("*.png")} == {p.name for p in (ART / "labels").glob("*.png")}
+    assert not (ART / "labels-holes").exists()
     for name in ("strip.png", "strip-shade.png", "strip-low.png", "strip-low-shade.png"):
         assert (shells / name).is_file()
     assert (ART / "fonts" / "Caveat.ttf").is_file() and (ART / "deck" / "deck.jpg").is_file()
 
 
-def test_no_shell_has_a_small_window():
-    """Chris: no tiny windows. A shell has the full-size window, or none."""
-    assert set(INFO["windows"]) == {"standard", "holes"} and INFO["windows"]["standard"] == [380, 203, 236, 124]
-    assert {s["window"] for s in INFO["shells"]} <= {"standard", "holes"}
+def test_no_shell_has_a_small_window_or_none():
+    """Chris: no tiny windows, and no shell with only the hub holes. A solid shell has the full-size window."""
+    assert INFO["windows"] == {"standard": [380, 203, 236, 124]}
+    assert {s["window"] for s in INFO["shells"]} == {"standard"}
+    assert not {"white-small", "ceramic", "black-hi"} & set(SPECS)
 
 
 def test_with_no_shells_there_is_just_the_original(tmp_path):
@@ -84,9 +84,10 @@ def test_an_unknown_shell_is_the_original(tape):
     assert tape.use("no-such-shell") and tape.shell == ORIGINAL
 
 
-def test_a_strip_shell_has_the_song_written_on_its_strip_unless_the_big_label_is_chosen(tape):
-    name = next(n for n, s in SPECS.items() if s["label"] == "strip" and s["window"] == "standard")
-    tape.use(name)
+def test_a_strip_shell_has_the_artwork_label_unless_its_real_label_is_chosen(tape):
+    """Chris: the artwork labels by default, on every shell; the shell's real label is an option."""
+    name = next(n for n, s in SPECS.items() if s["label"] == "strip" and n in SOLID)
+    tape.use(name, "real")
     bare = tape.front.copy()
     label(tape)
     x0, y0, x1, y1 = INFO["strip"]
@@ -97,7 +98,7 @@ def test_a_strip_shell_has_the_song_written_on_its_strip_unless_the_big_label_is
     written = tape.front.copy()
     label(tape, title="Two")
     assert pygame.image.tobytes(tape.front.subsurface(strip), "RGBA") != pygame.image.tobytes(written.subsurface(strip), "RGBA")
-    assert tape.use(name, "big")
+    assert tape.use(name, "art")
     cover = pygame.Surface(tape.face, pygame.SRCALPHA)
     cover.fill((255, 0, 0, 255))
     label(tape, cover=cover)
@@ -106,21 +107,11 @@ def test_a_strip_shell_has_the_song_written_on_its_strip_unless_the_big_label_is
 
 
 def test_a_liked_song_has_its_heart_on_a_strip_shell_too(tape):
-    tape.use(next(n for n, s in SPECS.items() if s["label"] == "strip"))
+    tape.use(next(n for n, s in SPECS.items() if s["label"] == "strip"), "real")
     label(tape)
     plain = tape.front.copy()
     label(tape, liked=True)
     assert pygame.image.tobytes(plain, "RGBA") != pygame.image.tobytes(tape.front, "RGBA")
-
-
-def test_a_shell_with_no_window_shows_no_tape_through_it(tape):
-    name = next(n for n, s in SPECS.items() if INFO["windows"][s["window"]] is None)
-    tape.use(name)
-    label(tape)
-    tape.draw(tape.screen, (16, 10), 0.4)
-    assert tape.move(tape.screen, (16, 10), 0.4) == []
-    tape.turn(0.1, 0.4)
-    assert len(tape.move(tape.screen, (16, 10), 0.9)) == 2  # the reels, and no window
 
 
 def test_the_deck_behind_the_tape_is_used_and_a_new_one_redraws_the_reels(tape):
@@ -137,27 +128,6 @@ def test_the_deck_behind_the_tape_is_used_and_a_new_one_redraws_the_reels(tape):
     tape.draw(tape.screen, (16, 10), 0.4)
     tape.behind(other, (16, 10))
     assert tape._spun  # the same deck again changes nothing
-
-
-@pytest.mark.parametrize("window", ["holes"])
-def test_a_window_s_own_wear_is_the_usual_wear_outside_its_patch(tape, window):
-    x, y, w, h = INFO["patches"][window]
-    name = next(n for n, s in SPECS.items() if s["window"] == window)
-    patched = 0
-    for look in ((0, 0, False), (3, 1, False), (2, 2, False)):
-        tape.use(ORIGINAL)
-        usual = tape._layers(look)[1].copy()
-        tape.use(name)
-        own = tape._layers(look)[1]
-        own_patch = pygame.image.tobytes(own.subsurface((x, y, w, h)), "RGBA")
-        patched += own_patch != pygame.image.tobytes(usual.subsurface((x, y, w, h)), "RGBA")
-        for box in ((0, 0, tape.face[0], y), (0, y + h, tape.face[0], tape.face[1] - y - h), (0, y, x, h), (x + w, y, tape.face[0] - x - w, h)):
-            if box[2] > 0 and box[3] > 0:
-                assert pygame.image.tobytes(own.subsurface(box), "RGBA") == pygame.image.tobytes(usual.subsurface(box), "RGBA")
-        saved = pygame.image.load(str(ART / f"labels-{window}" / f"wear{look[0]}{look[1]}.png")).convert_alpha()
-        assert own_patch == pygame.image.tobytes(saved, "RGBA")
-    assert patched  # the patch is not the usual wear
-
 
 
 # the options
@@ -178,7 +148,7 @@ def test_random_gives_each_song_its_own_shell_and_always_the_same_one(rig):
 def test_unknown_options_fall_back(rig):
     for key, value in (("shell", "gone"), ("sticker", "gone")):
         rig.app.state.set(key, value)
-    assert (rig.app.shell, rig.app.sticker) == ("black-label", "own")
+    assert (rig.app.shell, rig.app.sticker) == ("black-label", "art")
 
 
 def test_the_display_rows_step_shell_and_sticker(rig):
@@ -194,8 +164,9 @@ def test_the_display_rows_step_shell_and_sticker(rig):
     rig.press("left")
     assert rig.app.shell == first
     to_row(rig, "STICKER")
+    assert rig.app.sticker == "art"  # the artwork label by default
     rig.press("a")
-    assert rig.app.sticker == "big" and rig.app.state.get("sticker") == "big"
+    assert rig.app.sticker == "real" and rig.app.state.get("sticker") == "real"
     assert "LIGHT" not in [r[0] for r in rig.app.display_rows()]  # the dark deck only: Chris
 
 
@@ -259,7 +230,7 @@ def test_none_of_the_deck_shows_beside_a_solid_tape():
 
 
 def test_there_are_see_through_shells_clear_smoked_and_metal():
-    assert {"clear", "smoked-band", "metal-view"} <= set(SEE) and len(SOLID) >= 10
+    assert {"clear", "smoked-band", "metal-view"} <= set(SEE) and len(SOLID) == 9
 
 
 @pytest.mark.parametrize("name", SEE)
@@ -309,7 +280,7 @@ def test_when_a_pack_grows_only_its_part_is_bent_again_and_drawn(tape):
 
 
 def test_a_see_through_tape_lets_the_deck_through_while_it_slides(tape):
-    tape.use("clear")
+    tape.use("clear", "real")  # its own strip, not the artwork over its face
     label(tape)
     whole = tape.whole(0.4)
     x, y = REELS[0]

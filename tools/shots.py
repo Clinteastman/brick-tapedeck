@@ -218,9 +218,9 @@ def every_shell(out):
         s.app.state.set("shell", shell)
         s.shot(f"shells/{n:02d}-{shell}", 0.6)
         if s.ui.cassette._spec and s.ui.cassette._spec["label"] == "strip":
-            s.app.state.set("sticker", "big")
-            s.shot(f"shells/{n:02d}-{shell}-big-label", 0.6)
-            s.app.state.set("sticker", "own")
+            s.app.state.set("sticker", "real")
+            s.shot(f"shells/{n:02d}-{shell}-real-label", 0.6)
+            s.app.state.set("sticker", "art")
     s.app.show("display")
     s.shot("shells/display-screen")
     s.close()

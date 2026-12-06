@@ -34,7 +34,7 @@ TAPES = {"real": "Real", "dots": "Dots", "icon": "Icon + cover"}  # the TAPE opt
 SHELLS = kinds(ART)  # the SHELL option: the shells there are, and Random, a shell picked by each song
 SHELL_CHOICES = {**SHELLS, "random": "Random"}
 SHELL_FIRST = "black-label"  # a plain cheap tape with a big paper label, as most were
-STICKERS = {"own": "Its own", "big": "Big cover art"}  # each shell's own label, or the big cover-art one on all
+STICKERS = {"art": "Artwork", "real": "Real label"}  # the artwork label on every shell, or each shell's real one
 LIKE = ("Like", None, False)
 TRIAL = 20.0
 
@@ -543,7 +543,7 @@ class App:
     @property
     def sticker(self):
         chosen = self.state.get("sticker")
-        return chosen if chosen in STICKERS else "own"
+        return chosen if chosen in STICKERS else "art"
 
     def display_rows(self):
         """The Display screen: brick-ui's LOOK, COLOUR and DIMMER, then this app's TAPE, SHELL, STICKER and Moving
@@ -553,7 +553,7 @@ class App:
             *shared[:3],
             ("TAPE", TAPES[self.tape], "The tape: real, made of dots, or an icon and the cover"),
             ("SHELL", SHELL_CHOICES[self.shell], "The real tape's shell. Random: one for each song"),
-            ("STICKER", STICKERS[self.sticker], "Each shell's own label, or the big cover-art label on all"),
+            ("STICKER", STICKERS[self.sticker], "Artwork, or each shell's own real label"),
             ("Moving tape", "On" if self.tape_moves else "Off", "New song: old tape out, new one in"),
             *shared[3:],
         ]
