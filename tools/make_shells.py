@@ -289,26 +289,6 @@ def glass_for(np, pygame, Image, M, D, concepts, name, material, stem):
         "haze_colour": list(t["light_haze"]) if name.startswith("clear") else None,
         "frost_blur": t["frost_blur"], "frost_haze": t["frost_haze"], "sheen_amount": t["sheen_amount"],
     }
-    # the glass's light and shade, not bent, as a picture to lay over the packs while the tape slides: what the
-    # glass makes of black and of white behind it gives what it multiplies and adds at each place
-    kept = {k: tuple(v) if isinstance(v, list) else v for k, v in made.items()}
-    maps_in = {m: pygame.image.load(str(out / f"{name}-{m}.png")) for m in ("shift", "thickness", "fresnel", "frost", "sheen")}
-    pane = BG.Glass(shift=maps_in["shift"], thickness=maps_in["thickness"], fresnel_map=maps_in["fresnel"],
-                    frost=maps_in["frost"], sheen=maps_in["sheen"], **kept)
-    seen = []
-    for v in (0, 255):
-        flat = pygame.Surface((W, H))
-        flat.fill((v, v, v))
-        seen.append(pygame.surfarray.array3d(pane.bent(flat)).transpose(1, 0, 2).astype(np.float32))
-    times = np.clip((seen[1] - seen[0]) / 255, 0, 1)
-    a = np.clip(1 - times.mean(-1), 0, 1) * inside
-    colour = np.clip(seen[0] / np.maximum(a, 1 / 255)[..., None], 0, 255)
-    light = Image.fromarray(np.dstack([colour, a * 255]).round().astype("uint8"), "RGBA")
-    key = ("light", light.tobytes())
-    if key not in SHARED:
-        SHARED[key] = f"{name}-light.png"
-        light.save(out / SHARED[key], optimize=True)
-    files["light"] = SHARED[key]
     return files, made
 
 

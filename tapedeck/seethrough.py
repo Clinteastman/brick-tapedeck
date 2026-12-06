@@ -1,9 +1,10 @@
 """The inside of a see-through shell: what is seen through its plastic, bent by it.
 
 tools/make_shells.py bakes, on the PC, each see-through shell's back (the deck where the tape sits, dimmed and
-coloured by the plastic, the walls, posts, rollers and pad), its veil (the same, to lay over a deck that moves) and
-its glass maps, and its light (the glass, not bent, for the slide). Here the packs and the tape are drawn on the back, and brick_ui.glass bends the lot through the
-shell, a few ms a frame. When a pack grows, only its part is drawn and bent again.
+coloured by the plastic, the walls, posts, rollers and pad), its veil (the same, whose hubs show a deck that moves) and
+its glass maps. Here the packs and the tape are drawn on the back, and brick_ui.glass bends the lot through the
+shell, a few ms a frame, or all at once in the background before the tape goes in. When a pack grows, only its part
+is drawn and bent again.
 """
 
 import math
@@ -54,7 +55,6 @@ class Inside:
                                  frost=maps["frost"], sheen=maps["sheen"], **settings)
         self.back = ready(load(spec["back"]), alpha=False)
         self.veil = ready(load(spec["veil"]))  # the back, over a deck that moves
-        self.light = ready(load(spec["light"]))  # the glass's light and shade, not bent, over the packs
         self.reels = reels
         self._hubs = {id(pic): self._cut(pic) for pic in (self.back, self.veil)}
         self.behind = self.back.copy()
@@ -108,6 +108,10 @@ class Inside:
             under.blit(piece, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
             out.append(under)
         return out
+
+    def hubs(self, picture):
+        """What the back or the veil has inside each hub, as round pieces."""
+        return self._hubs[id(picture)]
 
     def draw_packs(self, surf, sizes, roll, under=None):
         """The packs with their soft shade, and the tape off them round the rollers and along the bottom. The hub's

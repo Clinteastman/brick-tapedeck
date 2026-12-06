@@ -47,7 +47,7 @@ def test_every_shell_has_its_pictures():
         assert (shells / f"pack-{s['tape']}.png").is_file()
         assert s["window"] in INFO["windows"] and s["label"] in ("art", "strip")
         if s.get("glass"):
-            for name in (s["back"], s["veil"], s["light"], *(f"{s['name']}-{m}.png" for m in MAPS)):
+            for name in (s["back"], s["veil"], *(f"{s['name']}-{m}.png" for m in MAPS)):
                 assert (shells / "glass" / name).is_file(), name
     assert not (ART / "labels-holes").exists()
     for name in ("strip.png", "strip-shade.png", "strip-low.png", "strip-low-shade.png"):
@@ -283,14 +283,24 @@ def test_when_a_pack_grows_only_its_part_is_bent_again_and_drawn(tape):
     assert all(p.w < tape.size[0] * 0.75 for p in shown)  # a pack's part, not the whole tape
 
 
-def test_a_see_through_tape_lets_the_deck_through_while_it_slides(tape):
+def test_a_see_through_tape_slides_bent_as_it_is_at_rest(tape):
     tape.use("clear", "real")  # its own strip, not the artwork over its face
     label(tape)
     whole = tape.whole(0.4)
     x, y = REELS[0]
-    assert whole.get_at((496, 170)).a < 200  # the plastic above the window: the deck shows through
+    assert tape.inside.settled and not tape.bending  # bent before it moves: no plain look, then the glass
+    assert whole.get_at((496, 170)).a == 255  # the bent inside under the plastic, not the deck
+    assert whole.get_at((x, y)).a < 16  # the hub's middle: the deck's sprocket shows through, as on the solid shells
     assert whole.get_at((x - 90, y)).a > 250  # a pack: solid
     assert whole.get_at((2, 2)).a < 16  # nothing past the corner
+
+
+def test_a_see_through_inside_made_in_the_background_is_bent_already(tape):
+    tape.use("white")
+    tape.prepare("clear", 0.3)
+    tape._making["clear"][0].join()
+    tape.use("clear")
+    assert tape.inside.settled and not tape.bending and tape.inside.sizes == tape._sizes(0.3)
 
 
 def test_the_tape_screen_keeps_frames_coming_while_a_shell_bends(rig, monkeypatch):
@@ -299,6 +309,7 @@ def test_the_tape_screen_keeps_frames_coming_while_a_shell_bends(rig, monkeypatc
     from tapedeck.ui import H, UI, W
 
     monkeypatch.setattr(cassette, "FIRST_MS", 0.01)  # a step a frame: the PC is many times quicker than the Brick
+    monkeypatch.setattr(cassette.Cassette, "prepare", lambda *a: None)  # not made and bent ahead in the background
 
     pygame.display.init()
     pygame.font.init()

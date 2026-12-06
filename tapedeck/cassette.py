@@ -165,9 +165,10 @@ class Cassette:
     def _make_inside(self, spec):
         return Inside(self._folder / "shells", spec, [(self._s(x), self._s(y)) for x, y in REELS])
 
-    def prepare(self, shell):
-        """The tape is about to go in this shell: start making its inside now, in the background (most of it is
-        loading pictures and blits, which let the frames go on). One is made at a time, and one made for a shell
+    def prepare(self, shell, progress=0.0):
+        """The tape is about to go in this shell: start making its inside now, in the background, bent with the
+        packs as they are at `progress`, so that it slides in looking as it will at rest (most of it is loading
+        pictures, blits and numpy, which let the frames go on). One is made at a time, and one made for a shell
         that is no longer wanted (the song changed again) is let go, so they do not pile up."""
         self._making = {k: v for k, v in self._making.items() if k == shell or v[0].is_alive()}
         spec = self._specs.get(shell)
@@ -175,9 +176,15 @@ class Cassette:
             return
         out = []
 
+        sizes = self._sizes(progress)
+
         def make():
             try:
-                out.append(self._make_inside(spec))
+                inside = self._make_inside(spec)
+                pack = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['tape']}.png")))
+                inside.packs(sizes, lambda size: pygame.transform.smoothscale(pack, (size, size)))
+                inside.bake.finish()
+                out.append(inside)
             except Exception:  # made again in the foreground, where an error shows
                 pass
 
@@ -425,10 +432,18 @@ class Cassette:
     def whole(self, progress):
         """The tape by itself, with holes where the sprockets go."""
         out = pygame.Surface(self.size, pygame.SRCALPHA)
-        if self.inside:  # not bent, and the deck under it shows through the veil: the deck moves under it
-            out.blit(self.inside.veil, (0, 0))
-            self.inside.draw_packs(out, self._sizes(progress), self._roll, self.inside.veil)
-            out.blit(self.inside.light, (0, 0))
+        if self.inside:  # bent, as at rest (prepare() has most often done it already), the deck in the hubs moving
+            self.inside.packs(self._sizes(progress), self._roll)
+            if self.inside.bake.busy:
+                self.inside.bake.finish()
+            for place in self.inside.bake.take_changes():
+                self._stale(place)
+            out.blit(self.inside.view, (0, 0))
+            body = pygame.mask.from_surface(self.front, 1).to_surface(setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0))
+            out.blit(body, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)  # nothing past the shell's edge
+            for (cx, cy), hub in zip(self.inside.reels, self.inside.hubs(self.inside.veil)):
+                pygame.draw.circle(out, (0, 0, 0, 0), (cx, cy), hub.get_width() // 2)
+                out.blit(hub, hub.get_rect(center=(cx, cy)))
         for i, (cx, cy) in enumerate(REELS):
             spool = self._wheel("spool", self._frame(i))
             out.blit(spool, spool.get_rect(center=(self._s(cx), self._s(cy))))

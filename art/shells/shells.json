@@ -137,8 +137,7 @@
     "sheen_amount": 0.6
    },
    "back": "smoked-label-back.jpg",
-   "veil": "smoked-label-veil.png",
-   "light": "smoked-label-light.png"
+   "veil": "smoked-label-veil.png"
   },
   {
    "name": "smoked-band",
@@ -173,8 +172,7 @@
     "sheen_amount": 0.6
    },
    "back": "smoked-label-back.jpg",
-   "veil": "smoked-label-veil.png",
-   "light": "smoked-band-light.png"
+   "veil": "smoked-label-veil.png"
   },
   {
    "name": "smoked-wide",
@@ -209,8 +207,7 @@
     "sheen_amount": 0.6
    },
    "back": "smoked-label-back.jpg",
-   "veil": "smoked-label-veil.png",
-   "light": "smoked-wide-light.png"
+   "veil": "smoked-label-veil.png"
   },
   {
    "name": "smoked-oval",
@@ -245,8 +242,7 @@
     "sheen_amount": 0.6
    },
    "back": "smoked-oval-back.jpg",
-   "veil": "smoked-oval-veil.png",
-   "light": "smoked-oval-light.png"
+   "veil": "smoked-oval-veil.png"
   },
   {
    "name": "clear",
@@ -285,8 +281,7 @@
     "sheen_amount": 0.6
    },
    "back": "clear-back.jpg",
-   "veil": "clear-veil.png",
-   "light": "clear-light.png"
+   "veil": "clear-veil.png"
   },
   {
    "name": "clear-band",
@@ -325,8 +320,7 @@
     "sheen_amount": 0.6
    },
    "back": "clear-back.jpg",
-   "veil": "clear-veil.png",
-   "light": "clear-band-light.png"
+   "veil": "clear-veil.png"
   },
   {
    "name": "metal-figure8",
@@ -362,7 +356,6 @@
    },
    "back": "metal-figure8-back.jpg",
    "veil": "metal-figure8-veil.png",
-   "light": "metal-figure8-light.png",
    "strip": "low"
   },
   {
@@ -399,7 +392,6 @@
    },
    "back": "metal-figure8-back.jpg",
    "veil": "metal-figure8-veil.png",
-   "light": "metal-view-light.png",
    "strip": "low"
   }
  ],
