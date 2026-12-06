@@ -339,3 +339,17 @@ def test_bending_while_the_tape_is_not_on_view_draws_the_reels_again(tape, monke
     while tape.bending:
         tape.bend(50)
     assert not any(k[0] == 0 for k in tape._spun)  # made over the unbent inside: made again
+
+
+def test_a_see_through_shell_is_made_in_the_background_before_it_goes_on(tape):
+    tape.use("black-label")
+    tape.prepare("smoked-band")
+    tape.prepare("smoked-band")  # once
+    thread, _ = tape._making["smoked-band"]
+    thread.join()
+    made = tape._making["smoked-band"][1][0]
+    tape.use("smoked-band")
+    assert tape.inside is made and not tape._making
+    tape.prepare("smoked-band")  # already made: nothing to do
+    tape.prepare("white")  # a solid shell: nothing to make
+    assert not tape._making

@@ -301,6 +301,9 @@ class UI:
         self._frame = now
         self._moving_tape(now)
         a = self.app
+        if a.tape == "real":  # a see-through shell is made in the background as soon as the song is known
+            n = a.deck.now()
+            self.cassette.prepare(a.shell_for("|".join(str(x or "") for x in (n.title or "Nothing playing", n.artist, n.album))))
         if self.eject.kind or a.screen != DECK or a.tape != "real" or a.deck.confirm or a.menu:
             self.cassette.bend(3)  # a see-through shell's inside, bent while it is not on view
         a.bending = self.cassette.bending

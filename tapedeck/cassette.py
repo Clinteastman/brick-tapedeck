@@ -7,6 +7,7 @@ plastic (seethrough.py). The worn paper labels in art/labels are our own, made b
 
 import json
 import math
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -79,6 +80,7 @@ class Cassette:
         self._strip_art = None
         self._behind = None  # (deck picture, where the tape's top left is on it): what the holes show
         self._insides = {}  # shell name: a see-through shell's inside, kept for a shell or two
+        self._making = {}  # shell name: (the thread making its inside, [the inside when made])
         self.inside = None
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
         load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
@@ -146,12 +148,40 @@ class Cassette:
         return self._fronts[spec["name"]]
 
     def _inside_for(self, spec):
-        """A see-through shell's inside: made once (about half a second on the Brick), kept for a shell or two."""
-        if spec["name"] not in self._insides:
+        """A see-through shell's inside: made once, kept for a shell or two. Making one takes about a second on the
+        Brick, so prepare() starts it in the background as soon as the shell is known."""
+        name = spec["name"]
+        made = None
+        if name in self._making:
+            thread, out = self._making.pop(name)
+            thread.join()
+            made = out[0] if out else None
+        if name not in self._insides:
             if len(self._insides) > 1:
-                self._insides.clear()
-            self._insides[spec["name"]] = Inside(self._folder / "shells", spec, [(self._s(x), self._s(y)) for x, y in REELS])
-        return self._insides[spec["name"]]
+                self._insides = {k: v for k, v in self._insides.items() if v is self.inside}
+            self._insides[name] = made or self._make_inside(spec)
+        return self._insides[name]
+
+    def _make_inside(self, spec):
+        return Inside(self._folder / "shells", spec, [(self._s(x), self._s(y)) for x, y in REELS])
+
+    def prepare(self, shell):
+        """The tape is about to go in this shell: start making its inside now, in the background (most of it is
+        loading pictures and blits, which let the frames go on)."""
+        spec = self._specs.get(shell)
+        if not spec or not spec.get("glass") or shell in self._insides or shell in self._making:
+            return
+        out = []
+
+        def make():
+            try:
+                out.append(self._make_inside(spec))
+            except Exception:  # made again in the foreground, where an error shows
+                pass
+
+        thread = threading.Thread(target=make, name=f"inside {shell}", daemon=True)
+        self._making[shell] = (thread, out)
+        thread.start()
 
     @property
     def bending(self):
