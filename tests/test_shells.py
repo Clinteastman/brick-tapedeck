@@ -306,7 +306,7 @@ def test_the_tape_screen_keeps_frames_coming_while_a_shell_bends(rig, monkeypatc
     ui.draw()
     ui.draw()
     assert ui.cassette.inside and rig.app.bending and rig.app.pace(False) >= PACE > NORMAL
-    for _ in range(2000):
+    for _ in range(20000):  # about 450 steps with numpy, 3600 without
         if not rig.app.bending:
             break
         ui.draw()
