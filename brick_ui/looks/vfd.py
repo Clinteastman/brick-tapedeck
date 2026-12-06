@@ -233,6 +233,11 @@ class Vfd(Look):
             self.glow = None  # while partial finishes are in use the glow is always up to date
         self.changes += 1  # the GPU finish redoes its glow when this moves
 
+    def rest(self) -> None:
+        if self._partial:
+            self.glow = None  # changed() left the glow alone while it was kept up to date: redo it on the next finish
+        super().rest()
+
     GRID = FAR_SHRINK  # a partial finish works on 32 px cells, so every layer's cells line up
     REACH = 40  # and rebuilds the finished pixels that far round them: the small glow's 4 px (32) and the half's (8)
 

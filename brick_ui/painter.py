@@ -50,6 +50,7 @@ class Painter:
         self._tops = None
         self._tops_seen = None
         self._sums = None
+        self.moving = False  # changed="auto": the last frame changed so much it was finished whole, keeping nothing
         self._left_as_drawn = False  # the last frame was skipped by "auto": s holds the frame as drawn, unfinished
         self._live = []  # (picture, where) of each live picture on top in the last "auto" frame
         self._show_next = False
@@ -264,15 +265,25 @@ class Painter:
         self._tops_seen = list(self.over)  # kept alive, so a new picture cannot get an old one's id
         sums = areas.sums(s)
         live = [(t.picture, pygame.Rect(t.at)) for t in self.over if getattr(t, "live", False)]
-        if self._sums is None or key != self._drawn_for or len(sums) != len(self._sums):
-            self._drawn = s.copy() if exact else None
-            self._drawn_for = key
-            self._sums = sums
+        first = self._sums is None or key != self._drawn_for or len(sums) != len(self._sums)
+        bands = [] if first else [i for i, (a, b) in enumerate(zip(sums, self._sums)) if a != b]
+        self._sums, self._drawn_for = sums, key
+        self.moving = False
+        if (not first and exact and look.GRID and not self.partial
+                and _area(_band_reach(bands, look, s)) > AUTO_WHOLE * _area([s.get_rect()])):
+            # most of the frame changed (the bands, grown by the look's reach): finish it whole at once, as the look
+            # does without partial frames, with no copy and no column search. Not when the app asked for partial
+            # frames (partial=True): its next finish(changed) needs the layers kept
+            self._drawn = None
+            self.moving = True
             self._live = live
             self._show_next = False
             return None
-        bands = [i for i, (a, b) in enumerate(zip(sums, self._sums)) if a != b]
-        self._sums = sums
+        if first or (exact and self._drawn is None):
+            self._drawn = s.copy() if exact else None
+            self._live = live
+            self._show_next = False
+            return None
         if exact:
             rects = areas.diff(s, self._drawn, bands=bands) if bands else []
             for r in rects:
@@ -313,6 +324,10 @@ class Painter:
             changed = None  # the last frame was skipped by "auto", so s is the frame as drawn, all of it: finish it
         self._left_as_drawn = False
         self.forget_auto()
+        if changed is None and not self.partial and _takes_changed(self.look):
+            # no partial frames asked for (an app may mix whole frames with "auto" ones): the look keeps no layers
+            # from earlier "auto" frames, so this whole finish costs what it costs without them
+            self.look.rest()
         self._finish(changed)
         return True
 
@@ -335,16 +350,25 @@ class Painter:
             bounds = s.get_rect()
             reach = areas.merge((areas.grown(areas.aligned(r, look.GRID, bounds), look.REACH, bounds) for r in rects),
                                 tight=True)
-            if (not look.can_redo(s.get_size()) or self._shown is None or self._shown.get_size() != s.get_size()
-                    or _area(reach) > AUTO_WHOLE * _area([bounds])):
-                rects = None  # it would finish the whole frame anyway, or most of it
+            if _area(reach) > AUTO_WHOLE * _area([bounds]):
+                rects = None  # most of the frame: finished whole (the light way, as below, unless partial=True)
+                self.moving = not self.partial
+                self._drawn = None if self.moving else self._drawn
+            elif not look.can_redo(s.get_size()) or self._shown is None or self._shown.get_size() != s.get_size():
+                rects = None  # it would finish the whole frame anyway
             else:
                 # s holds the frame as drawn everywhere: outside the changed parts put back what was shown
                 for piece in areas.minus(s.get_rect(), rects):
                     s.blit(self._shown, piece, piece)
-        self.partial = True
+        if rects is None and self.moving and rewrites and not self.partial:
+            look.rest()  # whole finishes as without partial frames: no kept layers, the VFD glow every third frame
+            self._finish(None)
+            self._shown = None  # the next frame that changes little is finished whole again, keeping layers
+            return True
+        was, self.partial = self.partial, True  # for this frame only: the app's own whole frames keep nothing
         last_tops = [at for _under, at in self._under]
         self._finish(rects)
+        self.partial = was
         if not rewrites:
             self._shown = None
         elif rects is None or look.written(s.get_rect()) is None:
@@ -547,6 +571,16 @@ _PICTURES: dict = {}
 
 BAND = 16  # rows in each band changed="auto" compares (areas.sums, areas.diff)
 AUTO_WHOLE = 0.5  # changed="auto" finishes the whole frame once a partial finish would redo more than this part
+
+
+def _band_reach(bands, look, s) -> list:
+    """The parts a partial finish of these whole-width bands would redo: each band lined up on the look's GRID and
+    grown by its REACH."""
+    w, h = s.get_size()
+    bounds = s.get_rect()
+    rects = areas.merge([pygame.Rect(0, i * BAND, w, min(BAND, h - i * BAND)) for i in bands], tight=True)
+    return areas.merge((areas.grown(areas.aligned(r, look.GRID, bounds), look.REACH, bounds) for r in rects),
+                       tight=True)
 
 
 def _area(rects) -> int:
