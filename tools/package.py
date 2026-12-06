@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PARTS = ["main.py", "tapedeck", "art", "README.md", "LICENSE", "LICENSE-APACHE.txt", "NOTICE", "port"]
+PARTS = ["main.py", "tapedeck", "brick_ui", "art", "README.md", "LICENSE", "LICENSE-APACHE.txt", "NOTICE", "port"]
 PLACES = {"port/Tape Deck.sh": "Tape Deck.sh", "port/uninstall": "tapedeck/uninstall"}
 PICTURES = "https://raw.githubusercontent.com/Clinteastman/brick-tapedeck/main/docs"
 WHEN = (2026, 1, 1, 0, 0, 0)  # the same files always make the same zip

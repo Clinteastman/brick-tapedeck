@@ -364,7 +364,7 @@ def test_artwork_stops_at_the_reel_holes(monkeypatch):
 
 def test_pixel_letters_cover_the_keyboard_and_fold_accents():
     pytest.importorskip("pygame")
-    from tapedeck.pixelfont import GLYPHS, plain, render, width
+    from brick_ui.pixelfont import GLYPHS, plain, render, width
     from tapedeck.shelf import ROWS
 
     assert all(plain(c) for row in ROWS for c in row)

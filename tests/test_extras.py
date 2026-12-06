@@ -186,6 +186,6 @@ def test_the_package_has_what_is_needed_and_nothing_private(tmp_path):
         assert z.getinfo("Tape Deck.sh").external_attr >> 16 == 0o755
         assert b"](docs/" not in z.read("tapedeck/README.md")
         assert b"\r" not in z.read("Tape Deck.sh") + z.read("tapedeck/uninstall")
-    assert {"Tape Deck.sh", "tapedeck/main.py", "tapedeck/uninstall", "tapedeck/tapedeck/app.py", "tapedeck/art/sideb/tapeA.png", "tapedeck/NOTICE"} <= set(names)
+    assert {"Tape Deck.sh", "tapedeck/main.py", "tapedeck/uninstall", "tapedeck/tapedeck/app.py", "tapedeck/art/sideb/tapeA.png", "tapedeck/NOTICE", "tapedeck/brick_ui/VENDORED.json", "tapedeck/brick_ui/looks/vfd.py"} <= set(names)
     assert not [n for n in names if any(w in n for w in ("token", "cloudflare.txt", "config.json", "state.json", "vendor", "tests/", ".git"))]
     assert made.read_bytes() == package.build(tmp_path / "again").read_bytes()

@@ -12,8 +12,9 @@ sys.path.insert(0, str(ROOT))
 
 import pygame  # noqa: E402
 
+from brick_ui import looks  # noqa: E402
 from fakeserver.fake_ma import TOKEN, FakeMA  # noqa: E402
-from tapedeck.app import App  # noqa: E402
+from tapedeck.app import TAPES, App  # noqa: E402
 from tapedeck.client import Client  # noqa: E402
 from tapedeck.config import Config, State  # noqa: E402
 from tapedeck.extras import Extras  # noqa: E402
@@ -32,14 +33,15 @@ class Session:
         config["server"] = self.server.url
         self.client = Client(self.server.url, token)
         self.app = App(self.client, config, state)
-        self.ui = UI(self.app, pygame.display.set_mode((W, H)), ROOT / "art")
+        self.display = pygame.display.set_mode((W, H))
+        self.ui = UI(self.app, self.display, ROOT / "art", look=self.app.look)
         self.client.start()
 
     def run(self, seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             self.app.tick()
-            self.ui.draw()
+            self.ui.frame(self.display)
             time.sleep(0.01)
 
     def press(self, *buttons):
@@ -49,7 +51,8 @@ class Session:
 
     def shot(self, name, wait=0.4):
         self.run(wait)
-        pygame.image.save(self.ui.screen, str(self.out / f"{name}.png"))
+        (self.out / name).parent.mkdir(parents=True, exist_ok=True)
+        pygame.image.save(self.display, str(self.out / f"{name}.png"))
         print(name)
 
     def close(self):
@@ -179,5 +182,31 @@ def main(out):
     s.close()
 
 
+def every_look(out):
+    """The playing screen in each LOOK with each TAPE, and the Display screen."""
+    out.mkdir(exist_ok=True)
+    pygame.display.init()
+    pygame.font.init()
+    s = Session(out)
+    s.run(1)
+    with s.server._lock:
+        s.server._play_media({"queue_id": "den", "media": "library://album/album1"})
+    s.run(4)
+    for name in looks.READY:
+        s.app.look = looks.make(name)
+        for tape in TAPES:
+            s.app.state.set("tape", tape)
+            s.shot(f"looks/{name}-{tape}", 0.6)
+    s.app.look = looks.make("plain")
+    s.app.state.set("tape", "real")
+    s.app.show("display")
+    s.shot("looks/display-screen")
+    s.close()
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "shots")
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "shots"
+    if sys.argv[2:] == ["looks"]:
+        every_look(folder)
+    else:
+        main(folder)

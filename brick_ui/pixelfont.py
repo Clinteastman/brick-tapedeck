@@ -1,4 +1,5 @@
-"""A 5 by 7 pixel alphabet, in capitals. Each number is one row, top to bottom."""
+"""A 5 by 7 pixel alphabet, in capitals. Each number is one row, top to bottom. From the tape deck (pixelfont.py),
+shared by every Brick app through brick-ui."""
 
 import unicodedata
 

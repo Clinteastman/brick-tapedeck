@@ -13,6 +13,8 @@ HERE = Path(__file__).resolve().parent
 LIGHTS_NOT_BACK = 4  # the launcher then puts them back
 sys.path.insert(0, str(HERE))
 
+from brick_ui import settings  # noqa: E402
+from brick_ui.settings import Settings  # noqa: E402
 from tapedeck.app import App  # noqa: E402
 from tapedeck.client import Client  # noqa: E402
 from tapedeck.config import Config, State  # noqa: E402
@@ -32,6 +34,8 @@ def main():
     parser.add_argument("--window", action="store_true", help="run in a window")
     parser.add_argument("--seconds", type=float, default=0, help="stop by itself, for speed checks")
     parser.add_argument("--play", action="store_true", help="with --fake, start with music playing")
+    parser.add_argument("--look", help="with --fake, start in this look (plain, vfd, dotmatrix), for speed checks")
+    parser.add_argument("--tape", help="with --fake, draw the tape this way (real, dots, icon)")
     opts = parser.parse_args()
 
     config, fake, temp = Config(HERE), None, None
@@ -44,6 +48,10 @@ def main():
         temp = tempfile.TemporaryDirectory()
         config, token, folder = Config(temp.name), TOKEN, temp.name
         config["server"] = fake.url
+        if opts.look:
+            Settings("tapedeck", Path(folder) / "brick-ui.json").set("look", opts.look)
+        if opts.tape:
+            State(folder).set("tape", opts.tape)
         if opts.play:
             State(folder).set("player", "den")
             fake._play_media({"queue_id": "den", "media": "library://album/album1"})
@@ -64,8 +72,9 @@ def main():
     shown = app = None
     lights_back = True
     try:
-        app = App(client, config, state, local, link=link, voice=Voice(HERE), power=None if opts.fake else Power(), leds=None if opts.fake else Leds(), extras=None if opts.fake else Extras(HERE))
-        ui = UI(app, screen, HERE / "art")
+        display = None if opts.fake else settings.Settings("tapedeck")  # LOOK, COLOUR, DIMMER shared by the apps
+        app = App(client, config, state, local, link=link, voice=Voice(HERE), power=None if opts.fake else Power(), leds=None if opts.fake else Leds(), extras=None if opts.fake else Extras(HERE), display=display)
+        ui = UI(app, screen, HERE / "art", look=app.look)
         inputs = Inputs()
         inputs.open()
 
@@ -92,7 +101,7 @@ def main():
                 app.press(button)
             app.tick()
             if not (app.power and app.power.dark):
-                places = ui.draw()
+                places = ui.frame(screen)
                 if places is True:
                     pygame.display.flip()
                 elif places:
