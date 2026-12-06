@@ -10,6 +10,8 @@ import zlib
 
 import pygame
 
+from .pixels import ready
+
 NATIVE = (992, 584)
 PLATE_AT = (52, 40)
 REELS = ((292, 264), (700, 264))
@@ -50,9 +52,9 @@ class Cassette:
     def __init__(self, art, scale):
         self.k = scale
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
-        load = lambda n: pygame.image.load(str(art / "sideb" / f"{n}.png")).convert_alpha()  # noqa: E731
+        load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
         self._roll_art = load("taperoll")
-        turning = lambda n, size: pygame.transform.smoothscale(pygame.image.load(str(art / "deck" / f"{n}.png")).convert_alpha(), (self._s(size),) * 2)  # noqa: E731
+        turning = lambda n, size: pygame.transform.smoothscale(ready(pygame.image.load(str(art / "deck" / f"{n}.png"))), (self._s(size),) * 2)  # noqa: E731
         self._parts = {"spool": turning("spool", 120), "sprocket": turning("sprocket", 72), "light": turning("light", 120)}
         self._turned = {}
         self._rolls = {}
@@ -85,7 +87,7 @@ class Cassette:
             stage, n, flip = look
             out = []
             for name in ("shape", "wear", "under"):
-                img = pygame.image.load(str(self._folder / "labels" / f"{name}{stage}{n}.png")).convert_alpha()
+                img = ready(pygame.image.load(str(self._folder / "labels" / f"{name}{stage}{n}.png")))
                 img = pygame.transform.smoothscale(img, self.face)
                 out.append(pygame.transform.flip(img, flip, False) if flip else img)
             self._labels[look] = out
@@ -191,7 +193,7 @@ class Cassette:
         """A wheel in its hole, with the label round it, ready to copy."""
         if (i, frame) not in self._spun:
             area = self.windows[i]
-            picture = pygame.Surface(area.size).convert() if pygame.display.get_surface() else pygame.Surface(area.size)
+            picture = ready(pygame.Surface(area.size), alpha=False)
             picture.fill((14, 14, 15))
             for part in ("sprocket", "spool"):  # the deck's own, inside the tape's
                 wheel = self._wheel(part, frame)

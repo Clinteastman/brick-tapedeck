@@ -158,10 +158,17 @@ def test_it_can_be_turned_off_and_other_screens_do_not_do_it(rig, ui):
     assert ui.eject.kind is None
     rig.press("start")
     rows = [r[0] for r in rig.app.option_rows()]
+    for _ in range(rows.index("Display")):
+        rig.press("down")
+    rig.press("a")
+    assert rig.app.screen == "display"
+    rows = [r[0] for r in rig.app.display_rows()]
     for _ in range(rows.index("Moving tape")):
         rig.press("down")
     rig.press("a")
-    assert dict((r[0], r[1]) for r in rig.app.option_rows())["Moving tape"] == "Off" and rig.app.state.get("tape_moves") is False
+    assert dict((r[0], r[1]) for r in rig.app.display_rows())["Moving tape"] == "Off" and rig.app.state.get("tape_moves") is False
+    rig.press("b")
+    assert rig.app.screen == "options"
     press(rig, ui, "b")
     press(rig, ui, "b")
     assert rig.app.screen == "shelf" and ui.eject.kind is None
@@ -196,7 +203,7 @@ def test_a_message_is_not_hidden_behind_the_tape(rig, ui):
     without = picture(ui)
     rig.deck.say("Hello.")
     ui.draw()
-    assert picture(ui) != without and ui.screen.get_at((45, 14))[:3] == ui.screen.get_at((500, 14))[:3]
+    assert picture(ui) != without and ui.screen.get_at((500, 14))[:3] == (0, 0, 0)  # inside the message box
 
 
 def test_the_deck_itself_never_moves(rig, ui):
@@ -259,7 +266,7 @@ def test_a_banner_ends_it(rig, ui, monkeypatch):
 def test_a_message_shows_in_the_fade_and_on_the_way_out(rig, ui):
     rig.deck.say("Hello.")
     press(rig, ui, "b")
-    assert ui.eject.kind == OUT and ui.screen.get_at((45, 14))[:3] == ui.screen.get_at((500, 14))[:3]
+    assert ui.eject.kind == OUT and ui.screen.get_at((500, 14))[:3] == (0, 0, 0)  # inside the message box
     rig.deck.toast = ""
     ui.now[0] += 2
     ui.draw()
@@ -272,7 +279,7 @@ def test_a_message_shows_in_the_fade_and_on_the_way_out(rig, ui):
     rig.deck.say("Hello.")
     ui.draw()
     assert ui._old and pygame.image.tobytes(ui._new, "RGB") != without
-    assert ui._new.get_at((45, 14))[:3] == ui._new.get_at((500, 14))[:3]
+    assert ui._new.get_at((500, 14))[:3] == (0, 0, 0)
 
 
 def test_without_its_pictures_the_screens_just_change(rig, ui, tmp_path):

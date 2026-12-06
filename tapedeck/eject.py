@@ -10,6 +10,8 @@ import threading
 
 import pygame
 
+from .pixels import ready
+
 W, H = 1024, 600  # the part of the screen that moves
 AT, SIZE = (16, 10), (992, 584)
 ANGLE, AWAY = math.radians(19), 1250.0
@@ -91,7 +93,7 @@ class Eject:
     def prepare(self):
         """Get the picture into the screen's own form, so that starting is quick."""
         if self._loaded:
-            self._deck, self._loaded = self._loaded.convert(), None
+            self._deck, self._loaded = ready(self._loaded, alpha=False), None
 
     def start(self, kind, now):
         if self.ready:

@@ -2,6 +2,8 @@
 
 import time
 
+from brick_ui import settings
+
 from . import client as net
 from .client import split_base
 from .deck import Deck
@@ -25,7 +27,8 @@ LINK_CHECK = 10.0
 HOME_CHECK = 60.0
 BRICK = "@brick"
 DECK, SHELF, SEARCH, PLAYERS, OPTIONS = "deck", "shelf", "search", "players", "options"
-SETUP, EXTRAS = "setup", "extras"
+SETUP, EXTRAS, DISPLAY = "setup", "extras", "display"
+TAPES = {"real": "Real", "dots": "Dots", "icon": "Icon + cover"}  # the TAPE option: how the tape is drawn
 LIKE = ("Like", None, False)
 TRIAL = 20.0
 
@@ -44,8 +47,12 @@ def short_output(label):
 
 
 class App:
-    def __init__(self, client, config, state, local=None, clock=time.monotonic, link=None, voice=None, power=None, leds=None, extras=None):
+    def __init__(self, client, config, state, local=None, clock=time.monotonic, link=None, voice=None, power=None, leds=None, extras=None, display=None):
         self.client, self.config, self.state = client, config, state
+        # LOOK, COLOUR and DIMMER, shared by the Brick apps (brick-ui); away from the Brick, kept with the state
+        self.display = display or settings.Settings("tapedeck", state.path.parent / "brick-ui.json")
+        self.look = self.display.look()
+        self.display_cursor = 0
         self.local = local if local and local.installed else None
         self._local = local  # for when it is downloaded later
         self.extras = extras
@@ -444,7 +451,7 @@ class App:
         return [
             *self.deck.options(),
             *self._led_row(),
-            ("Moving tape", "On" if self.tape_moves else "Off", "It comes out of the deck, and goes back in"),
+            ("Display", "Open", "Look, colour, dimmer and the tape"),
             ("Screen off", SCREEN_WORDS[self.screen_limit()], "While the Brick plays and no button is pressed"),
             *self._sound_row(),
             ("Settings", "Open", "Music Assistant address, token and away from home"),
@@ -506,6 +513,41 @@ class App:
     @property
     def tape_moves(self):
         return self.state.get("tape_moves", True) is not False
+
+    @property
+    def tape(self):
+        """How the tape is drawn: real, dots or icon (the TAPE option)."""
+        chosen = self.state.get("tape")
+        return chosen if chosen in TAPES else "real"
+
+    def display_rows(self):
+        """The Display screen: brick-ui's LOOK, COLOUR and DIMMER, then this app's TAPE and Moving tape."""
+        shared = settings.rows(self.display)
+        return [
+            *shared[:3],
+            ("TAPE", TAPES[self.tape], "The tape: real, made of dots, or an icon and the cover"),
+            ("Moving tape", "On" if self.tape_moves else "Off", "It comes out of the deck, and goes back in"),
+            *shared[3:],
+        ]
+
+    def _on_display(self, button):
+        rows = self.display_rows()
+        self.display_cursor = min(self.display_cursor, len(rows) - 1)
+        name = rows[self.display_cursor][0]
+        if button in ("up", "down"):
+            self.display_cursor = (self.display_cursor + (1 if button == "down" else -1)) % len(rows)
+        elif button in ("b", "start"):
+            self.show(OPTIONS)
+        elif button not in ("a", "left", "right"):
+            return
+        elif name == "TAPE":
+            names = list(TAPES)
+            step = -1 if button == "left" else 1
+            self.state.set("tape", names[(names.index(self.tape) + step) % len(names)])
+        elif name == "Moving tape":
+            self.state.set("tape_moves", not self.tape_moves)
+        elif settings.press(self.display, settings.ROWS.index(name), button):
+            self.look = self.display.apply(self.look)
 
     def _led_row(self):
         if not (self.leds and self.leds.possible):
@@ -572,7 +614,7 @@ class App:
         return self.link.picture(url) if self.link else url
 
     def show(self, screen):
-        if screen != self.screen and self.screen not in (PLAYERS, SEARCH, OPTIONS, SETUP, EXTRAS):
+        if screen != self.screen and self.screen not in (PLAYERS, SEARCH, OPTIONS, SETUP, EXTRAS, DISPLAY):
             self._came_from = self.screen
         self.menu = None
         if self.screen == SETUP and screen != SETUP:
@@ -693,11 +735,13 @@ class App:
         elif name == "Extras":
             if button == "a":
                 self.show(EXTRAS)
+        elif name == "Display":
+            if button == "a":
+                self.display_cursor = 0
+                self.show(DISPLAY)
         elif name == "Screen off":
             limits = list(SCREEN_WORDS)
             self.state.set("screen_off", limits[(limits.index(self.screen_limit()) + 1) % len(limits)])
-        elif name == "Moving tape":
-            self.state.set("tape_moves", not self.tape_moves)
         elif name == "Sound out":
             self._choose_sound(-1 if button == "left" else 1)
         elif name == "LEDs":

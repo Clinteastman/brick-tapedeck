@@ -2,34 +2,36 @@
 
 The look is a small instrument panel: pixel letters, thin lines, black, white
 and one amber accent. Sizes are the pixel size: 2 small, 3 normal, 4 or more big.
+The shared parts, letters and display looks (plain, VFD, dot-matrix) come from brick-ui.
 """
 
-import math
 import time
 import zlib
-from pathlib import Path
 
 import pygame
 
+from brick_ui import Painter, looks, parts, pictures, pixelfont
+from brick_ui import ontop as _ontop
+from brick_ui.fonts import font as dejavu
+from brick_ui.style import AMBER, BG, DIM, INK, LINE, TAPES
+
 from . import client as net
-from . import pixelfont, qr
-from .app import BRICK, DECK, EXTRAS, OPTIONS, PLAYERS, SEARCH, SETUP, SHELF
+from . import qr
+from .app import BRICK, DECK, DISPLAY, EXTRAS, OPTIONS, PLAYERS, SEARCH, SETUP, SHELF
 from .cassette import Cassette
+from .dottape import AREA as TAPE_AREA
+from .dottape import DotTape, IconTape
 from .covers import Covers
 from .eject import FADE, IN, OUT, Eject
 from .shelf import ACTIONS, ROWS
 from .voice import IDLE, LISTENING
 
 W, H = 1024, 768
-BG, LINE = (0, 0, 0), (70, 70, 70)
-INK, DIM, AMBER = (242, 242, 242), (140, 140, 140), (255, 150, 30)
-TAPES = [(255, 107, 94), (63, 184, 175), (244, 201, 93), (143, 122, 229), (90, 169, 230), (236, 127, 177)]
 SCALE = 1.0  # the art's own size, which fills the screen's width
 TAPE_AT = (16, 10)
 LEFT, RIGHT = 40, 984
-RULER, FOOT = 612, 742
+RULER = 612
 LOGO = "logo"
-FONT_DIRS = ("/usr/share/fonts/dejavu", "/usr/share/fonts/truetype/dejavu")
 
 
 def clock_text(seconds):
@@ -39,14 +41,6 @@ def clock_text(seconds):
 
 def colour_for(text):
     return TAPES[zlib.crc32(text.encode()) % len(TAPES)]
-
-
-def find_font(bold):
-    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
-    for folder in FONT_DIRS:
-        if (Path(folder) / name).exists():
-            return str(Path(folder) / name)
-    return pygame.font.match_font("dejavusans,verdana,arial", bold=bold)
 
 
 SPEAKER_ROWS = 7  # the most the Speakers screen has room for
@@ -62,11 +56,38 @@ def off_screen(first, shown, total):
     return ""
 
 
+def cut(rect, hole):
+    """The parts of rect not under hole (up to four rects)."""
+    rect = pygame.Rect(rect)
+    if not hole or not rect.colliderect(hole):
+        return [rect]
+    hole = rect.clip(hole)
+    out = [
+        pygame.Rect(rect.x, rect.y, rect.w, hole.y - rect.y),
+        pygame.Rect(rect.x, hole.bottom, rect.w, rect.bottom - hole.bottom),
+        pygame.Rect(rect.x, hole.y, hole.x - rect.x, hole.h),
+        pygame.Rect(hole.right, hole.y, rect.right - hole.right, hole.h),
+    ]
+    return [r for r in out if r.w > 0 and r.h > 0]
+
+
+def tiles(rect, size=128):
+    """rect cut in squares of size (smaller at the right and bottom), so a change remakes only the squares it is in."""
+    rect = pygame.Rect(rect)
+    return [pygame.Rect(x, y, min(size, rect.right - x), min(size, rect.bottom - y))
+            for y in range(rect.y, rect.bottom, size) for x in range(rect.x, rect.right, size)]
+
+
 class UI:
-    def __init__(self, app, screen, art, clock=time.monotonic):
+    def __init__(self, app, screen, art, clock=time.monotonic, look=None):
         self.app, self.screen, self._clock = app, screen, clock
-        self._fonts = {}
-        self._text = {}
+        self.look = look or looks.make("plain")
+        self.p = Painter(screen, self.look)
+        self._canvas = self._finisher = None  # for a look laid over the finished frame
+        self._tops = []  # GPU path: (rect, see-through, picture) put on top of the look each frame
+        self.kept = []  # places drawn in true colours (the QR code), kept out of the look
+        self.over = None  # a box over the screen: all of it, or the toast's place
+        self.dots, self.icon = DotTape(), IconTape()
         self.cassette = Cassette(art, SCALE)
         self.covers = Covers(lambda: app.config["server"], self.cassette.face, app.picture)
         self.eject = Eject(art)
@@ -84,11 +105,9 @@ class UI:
 
     # text
 
-    def font(self, size, bold=False):
-        key = (size, bold)
-        if key not in self._fonts:
-            self._fonts[key] = pygame.font.Font(find_font(bold), size)
-        return self._fonts[key]
+    @staticmethod
+    def font(size, bold=False):
+        return dejavu(size, bold)
 
     @staticmethod
     def fit(font, text, width):
@@ -107,26 +126,9 @@ class UI:
         """Draw text with its middle at y. Returns the width used."""
         if not text:
             return 0
-        key = (text, size, colour, width)
-        img = self._text.get(key)
-        if img is None:
-            img = self._letters(text, size, colour, width)
-            if len(self._text) > 300:
-                self._text.clear()
-            self._text[key] = img
-        w, h = img.get_size()
-        left = x - w if align == "right" else x - w // 2 if align == "centre" else x
-        self.screen.blit(img, (left, y - h // 2))
-        return w
-
-    def _letters(self, text, size, colour, width):
-        words = pixelfont.plain(text)
-        if words is None:  # a script the pixel letters do not cover
-            f = self.font(size * 8)
-            return f.render(self.fit(f, text, width) if width else text, True, colour)
-        if width and pixelfont.width(words, size) > width:
-            words = words[: max(0, (width // size + 1) // 6 - 3)].rstrip() + "..."
-        return pixelfont.render(words, size, colour)
+        if width:
+            text = self.p.fit(text, width, size)
+        return self.p.text(x, y, text, size, colour, right=align == "right", centre=align == "centre", middle=True)
 
     @staticmethod
     def wrap(text, size, width):
@@ -141,41 +143,139 @@ class UI:
         return lines + [line]
 
     def rule(self, y):
-        pygame.draw.line(self.screen, LINE, (LEFT, y), (RIGHT, y), 2)
-
-    def _logo(self, x):
-        """The mark on the Brick's menu button."""
-        for dx, dy in ((9, -5), (4, 4), (14, 4)):
-            pygame.draw.circle(self.screen, INK, (x + dx, FOOT + dy), 4, 2)
-        return 18
+        self.p.rule(y)
 
     def hints(self, pairs):
-        self.rule(FOOT - 30)
-        x = LEFT
-        for key, label in pairs:
-            x += (self._logo(x) if key == LOGO else self.text(x, FOOT, key, 2, INK)) + 12
-            x += self.text(x, FOOT, label, 2, DIM) + 26
+        self.p.footer(pairs)
 
-    def reel(self, x, y, r, angle, colour):
-        """A small line drawing of a reel."""
-        pygame.draw.circle(self.screen, colour, (x, y), r, 2)
-        for i in range(3):
-            a = math.radians(angle + i * 120)
-            tip = (x + math.cos(a) * (r - 4), y + math.sin(a) * (r - 4))
-            pygame.draw.line(self.screen, colour, (x + math.cos(a) * 4, y + math.sin(a) * 4), tip, 3)
+    # looks
 
-    def dial(self, x, y, r, level, colour):
-        """A volume knob, from seven o'clock round to five o'clock."""
-        for i in range(11):
-            a = math.radians(120 + i * 30)
-            at = (round(x + math.cos(a) * (r + 8)), round(y + math.sin(a) * (r + 8)))
-            lit = level is not None and i * 10 <= level
-            pygame.draw.circle(self.screen, colour if lit else LINE, at, 2)
-        pygame.draw.circle(self.screen, colour, (x, y), r, 2)
-        if level is not None:
-            a = math.radians(120 + min(100, max(0, level)) * 3)
-            end = (x + math.cos(a) * (r - 5), y + math.sin(a) * (r - 5))
-            pygame.draw.line(self.screen, colour, (x + math.cos(a) * 5, y + math.sin(a) * 5), end, 3)
+    def frame(self, display):
+        """Draw what changed onto the display, finished in the look. Returns True for all of it, or a list of places.
+
+        The plain look at full light draws straight onto the display. Other looks are laid over the whole frame, so
+        the screens are drawn on a canvas of their own and each frame is copied out and finished."""
+        if self.app.look is not self.look:
+            self.look = self.p.look = self.app.look
+        direct = self.look.name == "plain" and self.look.light >= 1.0
+        if direct:
+            target = display
+        else:
+            if self._canvas is None or self._canvas.get_size() != display.get_size():
+                self._canvas = pygame.Surface(display.get_size()).convert() if pygame.display.get_surface() else pygame.Surface(display.get_size())
+            target = self._canvas
+        if self.screen is not target:
+            self.screen = self.p.s = target
+            self._sig = None  # all of it again, on the new surface
+        places = self.draw()
+        if direct or not places:
+            return places
+        if places is True:
+            self.look.changed()
+        display.blit(self.screen, (0, 0))
+        whole, shaped = self._true_colours()
+        for rect in shaped:
+            display.fill((0, 0, 0), rect)  # the look shows its own background there, with no glow off the tape
+        if self._finisher is None or self._finisher.s is not display:
+            self._finisher = Painter(display, self.look)
+        f = self._finisher
+        f.look = self.look
+        f.kept = whole
+        f.finish()
+        light = round(255 * self.look.light)
+        for rect in whole:
+            if light < 255:  # the light behind the pictures dims too
+                display.fill((light, light, light), rect, special_flags=pygame.BLEND_MULT)
+        for rect in shaped:
+            piece = self.screen.subsurface(rect).copy()
+            if light < 255:
+                piece.fill((light, light, light), special_flags=pygame.BLEND_MULT)
+            piece.set_colorkey((0, 0, 0))  # its holes and corners show the look behind
+            display.blit(piece, rect)
+        return True
+
+    def show(self, screen):
+        """Draw what changed and show it on brick-ui's Screen. Returns what frame() returns.
+
+        On the GPU path the frame is drawn straight onto screen.surface, which stays as drawn: the look is laid
+        over it on the GPU. The parts in true colours go on top as pictures, dimmed like a backlight. Anything
+        else (the software path) is frame(), then the changed places are put on the screen."""
+        if screen.mode != "gpu":
+            places = self.frame(screen.surface)
+            if places and screen.real is not None:  # a screen of another size: scaled to fit
+                screen.real.fill((0, 0, 0))
+                pygame.transform.smoothscale(screen.surface, screen.box.size, screen.real.subsurface(screen.box))
+                places = True
+            if places is True:
+                pygame.display.flip()
+            elif places:
+                pygame.display.update(places)
+            return places
+        if self.app.look is not self.look:
+            self.look = self.p.look = self.app.look
+        if self.screen is not screen.surface:
+            self.screen = self.p.s = screen.surface
+            self._sig = None
+        places = self.draw()
+        if not places:
+            return places
+        if places is True:
+            self.look.changed()
+        self._on_top(screen, places)
+        screen.show(self.p, changed=None if places is True else places)
+        return places
+
+    def _on_top(self, screen, places):
+        """Put the true-colour parts on top of the look for this frame, remaking a picture only where it changed."""
+        if self.look.name == "plain" and self.look.light >= 1.0:  # the frame is shown as drawn: nothing to add
+            whole, shaped = [], []
+        else:
+            whole, shaped = self._true_colours()
+        wanted = [(t, False) for r in whole for t in tiles(r)] + [(t, True) for r in shaped for t in tiles(r)]
+        light = round(255 * self.look.light)
+        old = {(tuple(r), see): surf for r, see, surf in self._tops}
+        tops = []
+        for rect, see in wanted:
+            surf = old.pop((tuple(rect), see), None)
+            if surf is None or places is True:
+                if surf is not None:
+                    screen.forget(surf)
+                surf = pygame.Surface(rect.size, pygame.SRCALPHA, 32)
+                self._paint(surf, rect, rect, see, light)
+            elif rect.collidelist(places) >= 0:
+                screen.forget(surf)  # its pixels change: sent to the GPU again
+                for place in places:
+                    part = rect.clip(place)
+                    if part.w and part.h:
+                        self._paint(surf, rect, part, see, light)
+            tops.append((rect, see, surf))
+            self.p.over.append(_ontop.Picture(surf, rect))
+        for surf in old.values():
+            screen.forget(surf)
+        self._tops = tops
+
+    def _paint(self, surf, rect, part, see_through, light):
+        """Copy the frame's pixels in part (inside rect, where surf goes) onto surf, dimmed to the light; black is
+        see-through if see_through (the tape's holes and corners show the look behind)."""
+        rgb = pygame.Surface(part.size, 0, 24)
+        rgb.blit(self.screen, (0, 0), part)
+        if light < 255:
+            rgb.fill((light, light, light), special_flags=pygame.BLEND_MULT)
+        at = part.move(-rect.x, -rect.y)
+        if see_through:
+            rgb.set_colorkey((0, 0, 0))
+            surf.fill((0, 0, 0, 0), at)
+        surf.blit(rgb, at)
+
+    def _true_colours(self):
+        """The places shown in their true colours, out of the look, as (whole rects, rects whose black is see-through):
+        the deck while the tape moves and the QR code, and the real tape (a printed label in front of the display)."""
+        a = self.app
+        if self.eject.kind:
+            return [*self.kept, TAPE_AREA.clip(self.screen.get_rect())], []
+        if a.screen == DECK and a.tape == "real" and self.over != self.screen.get_rect():
+            return list(self.kept), cut(TAPE_AREA, self.over)
+        return list(self.kept), []
 
     # frames
 
@@ -198,7 +298,8 @@ class UI:
         changed = sig != self._sig
         if changed:
             self._sig = sig
-            self.screen.fill(BG)
+            self.kept = []
+            self.screen.fill(self.p.c(BG))
             getattr(self, "_draw_" + self.app.screen)()
             self._draw_over()
         places = []
@@ -249,12 +350,13 @@ class UI:
         was, self._was = self._was, a.screen
         moving = self.eject.kind or self._old
         lost = a.screen not in (DECK, SHELF, SEARCH) or (self.eject.kind and (a.screen == DECK) != (self.eject.kind == IN))
+        lost = lost or (self.eject.kind and a.tape != "real")
         if moving and (lost or a.presses != self._pressed or a.deck.confirm or a.menu or self._banner()):
             self.eject.stop()
             self._old = self._new = None
             self._sig = None
             return  # somebody in a hurry: straight there, with nothing new started
-        if was == a.screen or not a.tape_moves or a.deck.confirm or self._banner():
+        if was == a.screen or not a.tape_moves or a.tape != "real" or a.deck.confirm or self._banner():
             return
         kind = OUT if was == DECK and a.screen in (SHELF, SEARCH) else IN if a.screen == DECK and was in (SHELF, SEARCH) else None
         if kind:
@@ -266,7 +368,8 @@ class UI:
     def _signature(self, now):
         a, d = self.app, self.app.deck
         menu = a.menu and (a.menu.title, a.menu.cursor, tuple(words for words, _, _ in a.menu.rows))
-        base = (menu, a.screen, a.client.state, a.client.refused, d.toast, d.confirm and d.confirm.text, self._local_text())
+        look = (self.look.name, self.look.preset.name, self.look.dimmer, a.tape)
+        base = (menu, a.screen, a.client.state, a.client.refused, d.toast, d.confirm and d.confirm.text, self._local_text(), look)
         if a.screen == DECK:
             n = d.now()
             p = d.player() or {}
@@ -280,6 +383,8 @@ class UI:
             return base + (a.option_cursor, tuple(a.option_rows()), self._mini())
         if a.screen == EXTRAS:
             return base + (a.extra_cursor, tuple(a.extras.rows()), self._mini())
+        if a.screen == DISPLAY:
+            return base + (a.display_cursor, tuple(a.display_rows()), self._mini())
         if a.screen == SETUP:
             s = a.setup
             return base + (s.code, s.status, s.open_now, s.locked, int(now / 5))
@@ -320,9 +425,8 @@ class UI:
         d = self.app.deck
         banner = self._banner()
         if banner:
-            self.cassette.set_label(*self._label_args("Tape Deck", "", None))
             self._label = None
-            self.cassette.draw(self.screen, TAPE_AT, 0.5)
+            self._draw_tape("Tape Deck", "", "", "", None, False, 0.5)
             self.text(LEFT, 620, banner[0], 3, AMBER)
             for i, line in enumerate(self.wrap(banner[1], 2, RIGHT - LEFT)):
                 self.text(LEFT, 652 + i * 24, line, 2, INK)
@@ -333,17 +437,26 @@ class UI:
         cover = self._cover(n)
         song = d.song()
         liked = bool(self.app.likes.liked(song))
-        label = (n.title, n.artist, n.album, n.year, cover, liked)
-        if label != self._label:
-            self._label = label
-            sub = ", ".join(x for x in (n.artist, n.album) if x)
-            self.cassette.set_label(*self._label_args(n.title or "Nothing playing", sub, cover), n.album or n.title, n.year, liked)
-        self.cassette.draw(self.screen, TAPE_AT, self._progress(n))
+        self._draw_tape(n.title or "Nothing playing", n.artist, n.album, n.year, cover, liked, self._progress(n))
         self._panel(n, name, bool(p and p.get("volume_muted")))
         key = "Pause" if n.state == "playing" else "Play"
         like = [(LOGO, "Unlike" if liked else "Like")] if song else []
         self.hints([("A", key), ("L", "Back"), ("R", "Next"), ("B", "Tapes"), ("Y", "Search"), ("X", "Speakers"), ("START", "Options"), *like])  # fmt: skip
         self._second = None
+
+    def _draw_tape(self, title, artist, album, year, cover, liked, progress):
+        """The tape, as the TAPE option has it: real, in dots, or an icon and the cover."""
+        sub = ", ".join(x for x in (artist, album) if x)
+        if self.app.tape == "dots":
+            self.dots.draw(self.p, title, sub, liked, self.cassette.angle)
+        elif self.app.tape == "icon":
+            self.icon.draw(self.p, title, artist, album, liked, cover)
+        else:
+            label = (title, artist, album, year, cover, liked)
+            if label != self._label:
+                self._label = label
+                self.cassette.set_label(*self._label_args(title, sub, cover), album or title, year, liked)
+            self.cassette.draw(self.screen, TAPE_AT, progress)
 
     def _label_args(self, title, sub, cover):
         fonts = (self.font(32, True), self.font(21), self.font(44, True))
@@ -369,7 +482,7 @@ class UI:
         level = d.volume()
         self.text(838, 642, "Vol", 2, DIM)
         self.text(838, 676, "Mute" if muted else str(level) if level is not None else "-", 3, AMBER if muted else INK)
-        self.dial(946, 664, 24, None if muted else level, DIM if muted else INK)
+        pictures.dial(self.p, 946, 664, 24, None if muted else level, DIM if muted else INK)
 
     @staticmethod
     def _progress(n):
@@ -381,9 +494,12 @@ class UI:
         progress = self._progress(n)
         moved = []
         speed = d.reel_speed()
-        if speed:
+        if speed and self.app.tape != "icon":
             self.cassette.turn(seconds * speed, progress)
-            moved += self.cassette.move(self.screen, TAPE_AT, progress)
+            if self.app.tape == "dots":
+                moved += self.dots.move(self.p, self.cassette.angle)
+            else:
+                moved += self.cassette.move(self.screen, TAPE_AT, progress)
         return moved + self._readout(fresh)
 
     def _readout(self, fresh):
@@ -394,7 +510,7 @@ class UI:
             self._second = second
             self._ruler(n, progress)
             moved.append(pygame.Rect(LEFT - 10, RULER - 14, RIGHT - LEFT + 20, 24))
-            moved.append(self.screen.fill(BG, (LEFT, 656, 272, 42)))
+            moved.append(self.screen.fill(self.p.c(BG), (LEFT, 656, 272, 42)))
             if n.title:
                 w = self.text(LEFT, 676, clock_text(n.elapsed), 5 if n.elapsed < 3600 else 4, INK)
                 total = clock_text(n.duration) if n.duration else "Live"
@@ -403,15 +519,15 @@ class UI:
         return moved
 
     def _ruler(self, n, progress):
-        self.screen.fill(BG, (LEFT - 10, RULER - 14, RIGHT - LEFT + 20, 24))
-        pygame.draw.line(self.screen, LINE, (LEFT, RULER), (RIGHT, RULER), 2)
+        self.screen.fill(self.p.c(BG), (LEFT - 10, RULER - 14, RIGHT - LEFT + 20, 24))
+        self.p.line(LINE, (LEFT, RULER), (RIGHT, RULER), 2)
         for i in range(41):
             x = LEFT + (RIGHT - LEFT - 1) * i // 40
-            pygame.draw.line(self.screen, LINE, (x, RULER), (x, RULER + (8 if i % 10 == 0 else 4)), 2)
+            self.p.line(LINE, (x, RULER), (x, RULER + (8 if i % 10 == 0 else 4)), 2)
         if n.duration:
             x = LEFT + int((RIGHT - LEFT) * min(1.0, progress))
-            pygame.draw.line(self.screen, INK, (LEFT, RULER), (x, RULER), 2)
-            pygame.draw.rect(self.screen, AMBER, (x - 3, RULER - 12, 6, 20))
+            self.p.line(INK, (LEFT, RULER), (x, RULER), 2)
+            self.p.rect(AMBER, (x - 3, RULER - 12, 6, 20))
 
     # lists
 
@@ -422,7 +538,7 @@ class UI:
             on = i == s.tab
             w = self.text(x, 40, name, 3, AMBER if on else DIM)
             if on:
-                pygame.draw.rect(self.screen, AMBER, (x, 58, w, 4))
+                self.p.rect(AMBER, (x, 58, w, 4))
             x += w + 18
         self.rule(74)
         self._list(s.page, 90, s.depth > 1)
@@ -477,9 +593,9 @@ class UI:
         title, state, name, cue = self._mini()
         self.rule(644)
         colour = AMBER if state == "playing" else DIM
-        pygame.draw.rect(self.screen, colour, (LEFT, 655, 84, 48), 2, border_radius=5)
+        pygame.draw.rect(self.screen, self.p.c(colour), (LEFT, 655, 84, 48), 2, border_radius=5)
         for x in (LEFT + 24, LEFT + 60):
-            self.reel(x, 679, 13, 30, colour)
+            pictures.reel(self.p, x, 679, 13, 30, colour)
         word = "Cueing on" if cue else {"playing": "Playing on", "paused": "Paused on"}.get(state, "Stopped on")
         self.text(LEFT + 104, 666, title or "Nothing playing", 3, INK, width=820)
         self.text(LEFT + 104, 693, f"{word} {name}" if name else "No speaker chosen", 2, DIM, width=820)
@@ -491,9 +607,7 @@ class UI:
             self._mini_bar()
             self.hints([("A", "Open"), ("B", "Back"), ("LEFT/RIGHT", "Jump"), ("Y", "New search"), ("SELECT", "Menu")])
             return
-        self.text(LEFT, 40, "Search", 3, AMBER)
-        pygame.draw.rect(self.screen, AMBER, (LEFT, 58, pixelfont.width("SEARCH", 3), 4))
-        self.rule(74)
+        self.p.title("Search")
         self.text(LEFT, 124, ">", 4, AMBER)
         self.text(LEFT + 40, 124, s.query + "_", 4, INK, width=RIGHT - LEFT - 40)
         self.rule(168)
@@ -528,13 +642,12 @@ class UI:
     def _draw_listening(self, v):
         box = pygame.Rect(0, 0, 760, 230)
         box.center = (W // 2, 400)
-        pygame.draw.rect(self.screen, BG, box)
-        pygame.draw.rect(self.screen, AMBER, box, 2)
+        self.p.box(box)
         listening = v.state == LISTENING
         self.text(box.x + 48, box.y + 56, "Listening" if listening else "Working it out", 5, AMBER)
         for i in range(24):
             lit = listening and i < int(v.level * 24)
-            pygame.draw.rect(self.screen, AMBER if lit else LINE, (box.x + 48 + i * 28, box.y + 100, 20, 40))
+            self.p.rect(AMBER if lit else LINE, (box.x + 48 + i * 28, box.y + 100, 20, 40))
         self.text(box.x + 48, box.y + 186, "SELECT", 2, INK)
         self.text(box.x + 136, box.y + 186, "Done", 2, DIM)
         self.text(box.x + 230, box.y + 186, "B", 2, INK)
@@ -542,12 +655,16 @@ class UI:
 
     def _key(self, x, y, w, label, size, on):
         if on:
-            pygame.draw.rect(self.screen, AMBER, (x, y, w, 78), 3)
+            self.p.rect(AMBER, (x, y, w, 78), 3)
         self.text(x + w // 2, y + 39, label, size, AMBER if on else INK, "centre")
 
     def _draw_options(self):
         self._rows("Options", self.app.option_rows(), self.app.option_cursor)
         self.hints([("A", "Change"), ("B", "Back"), ("X", "Speakers"), ("START+SELECT", "Quit")])
+
+    def _draw_display(self):
+        self._rows("Display", self.app.display_rows(), self.app.display_cursor)
+        self.hints([("LEFT/RIGHT", "Change"), ("B", "Back")])
 
     def _draw_extras(self):
         x = self.app.extras
@@ -558,24 +675,13 @@ class UI:
         self.hints([*([("A", can)] if can else []), ("B", "Back")])
 
     def _rows(self, title, rows, cursor):
-        self.text(LEFT, 40, title, 3, AMBER)
-        pygame.draw.rect(self.screen, AMBER, (LEFT, 58, pixelfont.width(title.upper(), 3), 4))
-        self.rule(74)
-        step = 90 if len(rows) < 7 else 78 if len(rows) < 8 else 66 if len(rows) < 9 else 60
-        for i, (name, value, what) in enumerate(rows):
-            on, y = i == cursor, 108 + i * step if step < 78 else 112 + i * step
-            if on:
-                self.text(LEFT, y, ">", 4, AMBER)
-            self.text(LEFT + 44, y, name, 4, AMBER if on else INK)
-            self.text(RIGHT, y, value, 4, DIM if value in ("Off", "Open", "Never") else AMBER, "right")
-            self.text(LEFT + 44, y + (31 if step < 78 else 36), what, 2, DIM)
+        self.p.title(title)
+        parts.settings(self.p, rows, cursor)
         self._mini_bar()
 
     def _draw_setup(self):
         s = self.app.setup
-        self.text(LEFT, 40, "Settings", 3, AMBER)
-        pygame.draw.rect(self.screen, AMBER, (LEFT, 58, pixelfont.width("SETTINGS", 3), 4))
-        self.rule(74)
+        self.p.title("Settings")
         url = s.url
         if s.open_now and url and not s.locked:
             for i, line in enumerate(("On your phone or PC, on the same", "wifi, open this address:")):
@@ -600,7 +706,7 @@ class UI:
         if self._qr_for != text:
             self._qr_for, self._qr_rows = text, qr.matrix(text)
         k = size // (qr.SIZE + 8)
-        pygame.draw.rect(self.screen, (255, 255, 255), (x, y, k * (qr.SIZE + 8), k * (qr.SIZE + 8)))
+        self.kept.append(self.screen.fill((255, 255, 255), (x, y, k * (qr.SIZE + 8), k * (qr.SIZE + 8))))
         for r, row in enumerate(self._qr_rows):
             for c, dark in enumerate(row):
                 if dark:
@@ -608,9 +714,7 @@ class UI:
 
     def _draw_players(self):
         d = self.app.deck
-        self.text(LEFT, 40, "Speakers", 3, AMBER)
-        pygame.draw.rect(self.screen, AMBER, (LEFT, 58, pixelfont.width("SPEAKERS", 3), 4))
-        self.rule(74)
+        self.p.title("Speakers")
         rows = self.app.rows()
         if not rows:
             self.text(LEFT, 120, "No speakers found yet", 3, DIM)
@@ -640,7 +744,7 @@ class UI:
             level = p.get("volume_level")
             if level is not None:
                 self.text(900, y + 10, str(level), 3, colour, "right")
-                self.dial(946, y + 10, 18, level, colour)
+                pictures.dial(self.p, 946, y + 10, 18, level, colour)
         hints = [("A", "Control this one"), ("Y", "Move the music here"), ("B", "Back")]
         if rows and rows[at].get("is_brick"):
             if rows[at]["player_id"] == BRICK:
@@ -651,51 +755,23 @@ class UI:
 
     # over the top
 
-    def _shade(self):
-        shade = pygame.Surface((W, H), pygame.SRCALPHA)
-        shade.fill((0, 0, 0, 190))
-        self.screen.blit(shade, (0, 0))
-
     def _draw_menu(self, menu):
-        self._shade()
-        box = pygame.Rect(0, 0, 760, 130 + len(menu.rows) * 56)
-        box.center = (W // 2, H // 2)
-        pygame.draw.rect(self.screen, BG, box)
-        pygame.draw.rect(self.screen, AMBER, box, 2)
-        self.text(box.x + 48, box.y + 46, menu.title, 3, DIM, width=520)
+        title = self.p.fit(menu.title, 520, 3)
+        box = parts.menu(self.p, title, [(words, "") for words, _, _ in menu.rows], menu.cursor)
         queue = self.app.queue_page
         ahead = queue.cursor - (queue.playing or 0)
         if self.app.screen == SHELF and self.app.shelf.page is queue and ahead > 0:
             # the list is behind the menu, so show where the song has got to
-            self.text(box.right - 48, box.y + 46, f"No. {ahead}", 3, DIM, "right")
-        for i, (words, _, _) in enumerate(menu.rows):
-            on, y = i == menu.cursor, box.y + 112 + i * 56
-            if on:
-                self.text(box.x + 48, y, ">", 4, AMBER)
-            self.text(box.x + 92, y, words, 4, AMBER if on else INK)
+            self.text(box.right - 32, box.y + 38, f"No. {ahead}", 3, DIM, "right")
 
     def _draw_over(self):
         d = self.app.deck
+        self.over = None
         if self.app.menu and not d.confirm:
             self._draw_menu(self.app.menu)
+            self.over = self.screen.get_rect()
         if d.confirm:
-            self._shade()
-            lines = self.wrap(d.confirm.text, 3, 740)
-            box = pygame.Rect(0, 0, 860, 150 + len(lines) * 38)
-            box.center = (W // 2, H // 2)
-            pygame.draw.rect(self.screen, BG, box)
-            pygame.draw.rect(self.screen, AMBER, box, 2)
-            for i, line in enumerate(lines):
-                self.text(box.x + 48, box.y + 56 + i * 38, line, 3)
-            x = box.x + 48
-            for key, word in (("A", "Yes"), ("B", "No")):
-                x += self.text(x, box.bottom - 46, key, 3, AMBER) + 18
-                x += self.text(x, box.bottom - 46, word, 3, INK) + 70
+            parts.question(self.p, d.confirm.text)
+            self.over = self.screen.get_rect()
         elif d.toast:
-            lines = self.wrap(d.toast, 3, 860)
-            box = pygame.Rect(0, 0, 944, 32 + len(lines) * 34)
-            box.midtop = (W // 2, 12)
-            pygame.draw.rect(self.screen, BG, box)
-            pygame.draw.rect(self.screen, AMBER, box, 2)
-            for i, line in enumerate(lines):
-                self.text(box.x + 30, box.y + 33 + i * 34, line, 3, AMBER)
+            self.over = parts.toast(self.p, d.toast)

@@ -12,5 +12,8 @@ the deck, spools and sprockets in art/deck, made by tools/make_deck.py.
 The album cover seen in docs/demo.webp belongs to its owner.
 The code, screen layout and everything else here are original to Tape Deck and
 under the MIT licence (see LICENSE).
+The brick_ui folder is a pinned copy of brick-ui, the shared UI for our Brick apps
+(https://github.com/Clinteastman/brick-ui), also under the MIT licence; VENDORED.json
+says which version.
 Tape Deck is not connected with or approved by SideB, CharlexH, Spotify or
 Music Assistant.

@@ -10,6 +10,7 @@ import pygame
 
 from .client import split_base
 from .leds import main_colour
+from .pixels import ready
 
 KEEP = 12
 LIMIT = 4 * 1024 * 1024
@@ -27,7 +28,7 @@ def fill(picture, size):
 
 def strongest(picture):
     """The picture's main colour, or None for a grey one."""
-    small = pygame.transform.smoothscale(picture.convert_alpha() if pygame.display.get_surface() else picture, (48, 48))
+    small = pygame.transform.smoothscale(ready(picture), (48, 48))
     return main_colour([small.get_at((x, y))[:3] for x in range(48) for y in range(48)])
 
 
@@ -75,7 +76,7 @@ class Covers:
                 if len(data) > LIMIT:
                     self._done.put((url, None, None))
                     continue
-                picture = pygame.image.load(io.BytesIO(data)).convert_alpha()
+                picture = ready(pygame.image.load(io.BytesIO(data)))
                 self._done.put((url, fill(picture, self._size), strongest(picture)))
             except Exception:  # noqa: BLE001 - a bad picture must never stop the music screen
                 self._done.put((url, None, None))

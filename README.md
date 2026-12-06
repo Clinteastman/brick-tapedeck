@@ -13,8 +13,11 @@ On the Brick, with the LEDs following the artwork:
 - **Player:** the Brick can be a speaker itself, through headphones or a USB-C sound card
   in the top port (Options, Sound out). Unplug it and the sound goes back to the Brick.
 - The tape turns, winds and cues like a real deck, with your album art as its label. It pops
-  up and slides out when you go to choose another (Options, Moving tape).
+  up and slides out when you go to choose another (Options, Display, Moving tape).
   The older the music, the tattier the label.
+- Three screen looks shared with our other Brick apps: plain, an 80s hi-fi VFD and a blue
+  dot-matrix, each with its own colours and a dimmer. The tape can be the real one, made of
+  dots, or a small icon with the cover (Options, Display).
 - The LEDs take the artwork's colour and turn round the sticks like the reels.
 - A queue you can see and change: play next, add, move and remove, or go back to what has played.
 - Carries on with similar music when the queue ends, if you like (Options, Keep playing).
