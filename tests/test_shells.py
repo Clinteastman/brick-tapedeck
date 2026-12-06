@@ -381,3 +381,38 @@ def test_a_see_through_shell_made_for_nothing_is_let_go(tape):
     tape._making["clear"][0].join()
     tape.prepare("white")  # a solid shell now: the made clear is let go too
     assert not tape._making and not tape._insides
+
+
+def test_a_new_song_waits_out_of_the_deck_while_its_see_through_shell_is_made(rig, monkeypatch):
+    import threading
+
+    from tapedeck.eject import DROP, FAST, IN, LAY, OUT, POP, PRESS, SLIDE, WAIT
+    from tapedeck.ui import H, UI, W
+    from test_eject import new_song
+
+    pygame.display.init()
+    pygame.font.init()
+    rig.play("den", "library://album/album0")
+    rig.app.state.set("shell", "clear")
+    ui = UI(rig.app, pygame.display.set_mode((W, H)), ART)
+    rig.until(lambda: ui.eject.ready)
+    ui.now = [100.0]
+    ui._clock = lambda: ui.now[0]
+    ui.draw()
+    go = threading.Event()
+    make = Cassette._make_inside
+    monkeypatch.setattr(Cassette, "_make_inside", lambda self, spec: go.wait(10) and make(self, spec))
+    rig.app.state.set("shell", "smoked-band")  # the next song's shell, not made yet
+    new_song(rig, ui)
+    assert ui.eject.kind == OUT and ui.cassette.making
+    ui.now[0] += (POP + WAIT + SLIDE) / FAST + 0.01
+    ui.draw()
+    ui.now[0] += 1.0
+    assert ui.draw() == [] and ui.eject.kind is None  # out, and the deck empty while it is made
+    go.set()
+    ui.cassette._making["smoked-band"][0].join()
+    ui.draw()
+    assert ui.eject.kind == IN  # then it goes in, bent already
+    ui.now[0] += (DROP + LAY + PRESS) / FAST + 0.01
+    ui.draw()
+    assert ui.cassette.shell == "smoked-band" and ui.cassette.inside.settled

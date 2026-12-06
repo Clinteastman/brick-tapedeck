@@ -315,11 +315,16 @@ class UI:
                 if self.app.deck.toast:
                     self._draw_over()  # or it would be behind the tape
                 return [place]
-            if self._swap:  # out with the old song, and straight in with the new
+            if not self._swap:
+                self._fade(now)
+        if self._swap and not self.eject.kind:  # out with the old song, and straight in with the new
+            if self.app.screen != DECK:
+                self._swap = False
+            elif self.cassette.making:
+                return []  # its see-through shell is still being made: the deck stays empty a moment longer
+            else:
                 self._swap = False
                 self.eject.start(IN, now, FAST)
-            else:
-                self._fade(now)
         sig = self._signature(now)
         changed = sig != self._sig
         if changed:

@@ -46,6 +46,7 @@ def ui(rig):
     pygame.display.init()
     pygame.font.init()
     rig.play("den", "library://album/album0")
+    rig.app.state.set("shell", "original")  # not Random: a see-through shell made in the background waits (test_shells)
     made = UI(rig.app, pygame.display.set_mode((W, H)), ART)
     rig.until(lambda: made.eject.ready)
     made.now = [100.0]

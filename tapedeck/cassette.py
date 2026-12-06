@@ -81,6 +81,7 @@ class Cassette:
         self._behind = None  # (deck picture, where the tape's top left is on it): what the holes show
         self._insides = {}  # shell name: a see-through shell's inside, kept for a shell or two
         self._making = {}  # shell name: (the thread making its inside, [the inside when made])
+        self._bodies = {}  # the last see-through shell's shape
         self.inside = None
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
         load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
@@ -191,6 +192,12 @@ class Cassette:
         thread = threading.Thread(target=make, name=f"inside {shell}", daemon=True)
         self._making[shell] = (thread, out)
         thread.start()
+
+    @property
+    def making(self):
+        """An inside is being made in the background: the tape waits out of the deck until it is (or putting it in
+        would wait for it, about a second on the Brick, with the tape stuck mid-slide)."""
+        return any(thread.is_alive() for thread, _ in self._making.values())
 
     @property
     def bending(self):
@@ -432,15 +439,15 @@ class Cassette:
     def whole(self, progress):
         """The tape by itself, with holes where the sprockets go."""
         out = pygame.Surface(self.size, pygame.SRCALPHA)
-        if self.inside:  # bent, as at rest (prepare() has most often done it already), the deck in the hubs moving
-            self.inside.packs(self._sizes(progress), self._roll)
-            if self.inside.bake.busy:
+        if self.inside:  # bent, as at rest, the deck in the hubs moving. prepare() has bent it ahead; a pack that has
+            # grown since is bent again at rest, a little a frame, not here (that took 0.5 s on the Brick)
+            if not self.inside.settled:  # made here, not ahead: bent now, once
+                self.inside.packs(self._sizes(progress), self._roll)
                 self.inside.bake.finish()
             for place in self.inside.bake.take_changes():
                 self._stale(place)
             out.blit(self.inside.view, (0, 0))
-            body = pygame.mask.from_surface(self.front, 1).to_surface(setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0))
-            out.blit(body, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)  # nothing past the shell's edge
+            out.blit(self._body(), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)  # nothing past the shell's edge
             for (cx, cy), hub in zip(self.inside.reels, self.inside.hubs(self.inside.veil)):
                 pygame.draw.circle(out, (0, 0, 0, 0), (cx, cy), hub.get_width() // 2)
                 out.blit(hub, hub.get_rect(center=(cx, cy)))
@@ -451,6 +458,13 @@ class Cassette:
         if len(self.windows) > 2:
             out.blit(self._tape(*(self._step(r) for r in roll_sizes(progress))), self.windows[2])
         return out
+
+    def _body(self):
+        """The shell's shape, opaque white, as alpha to cut its inside to."""
+        if self._bodies.get("shell") != self.shell:
+            body = pygame.mask.from_surface(self._shell, 1).to_surface(setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0))
+            self._bodies = {"shell": self.shell, "body": body}
+        return self._bodies["body"]
 
     def sprockets(self, seek=0):
         """The deck's two sprockets as (picture, where on the tape they go), turned `seek` degrees out of line."""
