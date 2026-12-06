@@ -179,11 +179,22 @@ def test_on_the_gpu_path_the_frame_stays_as_drawn_and_the_real_tape_goes_on_top(
     assert ui._tops and all(see for _r, see, _s in ui._tops)
 
 
-def test_plain_puts_nothing_on_top_on_the_gpu_path(rig, gpu):
+def test_plain_at_full_light_puts_nothing_on_top_on_the_gpu_path(rig, gpu):
     ui, screen = gpu
-    rig.app.look = looks.make("plain", dimmer=2)
+    rig.app.look = looks.make("plain")
+    ui._sig = None
     ui.show(screen)
     assert ui._tops == []
+
+
+def test_plain_dims_the_real_tape_on_the_gpu_path(rig, gpu):
+    ui, screen = gpu
+    x, y = 300, 120  # on the tape's label
+    bright = screen.grab().get_at((x, y))[:3]
+    rig.app.look = looks.make("plain", dimmer=1)
+    ui.show(screen)
+    dim = screen.grab().get_at((x, y))[:3]
+    assert sum(dim) < sum(bright) * 0.7
 
 
 def test_only_the_parts_of_the_tape_that_changed_are_painted_again(rig, gpu):

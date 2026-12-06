@@ -227,7 +227,7 @@ class UI:
 
     def _on_top(self, screen, places):
         """Put the true-colour parts on top of the look for this frame, remaking a picture only where it changed."""
-        if self.look.name == "plain":  # plain shows true colours anyway, and dims them all alike
+        if self.look.name == "plain" and self.look.light >= 1.0:  # the frame is shown as drawn: nothing to add
             whole, shaped = [], []
         else:
             whole, shaped = self._true_colours()
