@@ -6,7 +6,7 @@ import zlib
 from brick_ui import settings
 
 from . import client as net
-from .cassette import ART, ORIGINAL, kinds
+from .cassette import ART, kinds
 from .client import split_base
 from .deck import Deck
 from .likes import Likes
@@ -33,7 +33,6 @@ SETUP, EXTRAS, DISPLAY = "setup", "extras", "display"
 TAPES = {"real": "Real", "dots": "Dots", "icon": "Icon + cover"}  # the TAPE option: how the tape is drawn
 SHELLS = kinds(ART)  # the SHELL option: the shells there are, and Random, a shell picked by each song
 SHELL_CHOICES = {**SHELLS, "random": "Random"}
-SHELL_FIRST = ORIGINAL  # the tape as it was in 1.2.0, until another is chosen
 STICKERS = {"art": "Artwork", "real": "Real label"}  # the artwork label on every shell, or each shell's real one
 LIKE = ("Like", None, False)
 TRIAL = 20.0
@@ -531,7 +530,7 @@ class App:
     def shell(self):
         """The SHELL option: a shell's name, or "random"."""
         chosen = self.state.get("shell")
-        return chosen if chosen in SHELL_CHOICES else (SHELL_FIRST if SHELL_FIRST in SHELLS else next(iter(SHELLS)))
+        return chosen if chosen in SHELL_CHOICES else "random"  # a shell for each song, until one is chosen: Chris
 
     def shell_for(self, song):
         """The shell a song's tape is in: the chosen one, or for Random one the song picks (always the same)."""

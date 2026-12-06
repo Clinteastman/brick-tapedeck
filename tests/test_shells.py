@@ -146,11 +146,13 @@ def test_random_gives_each_song_its_own_shell_and_always_the_same_one(rig):
 
 
 def test_unknown_options_fall_back(rig):
+    from tapedeck.app import SHELLS
+
     for key, value in (("shell", "gone"), ("sticker", "gone")):
         rig.app.state.set(key, value)
-    assert (rig.app.shell, rig.app.sticker) == (ORIGINAL, "art")
-    rig.app.state.set("shell", "black-label")  # a shell that has gone (Chris did not like it): the 1.2.0 tape
-    assert rig.app.shell == ORIGINAL and rig.app.shell_for("Song|Artist|Album") == ORIGINAL
+    assert (rig.app.shell, rig.app.sticker) == ("random", "art")  # a shell for each song by default: Chris
+    rig.app.state.set("shell", "black-label")  # a shell that has gone (Chris did not like it)
+    assert rig.app.shell == "random" and rig.app.shell_for("Song|Artist|Album") in SHELLS
 
 
 def test_the_display_rows_step_shell_and_sticker(rig):
