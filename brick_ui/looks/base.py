@@ -308,6 +308,14 @@ class Look:
         self.redone = rects
         return rects
 
+    def rest(self) -> None:
+        """Stop keeping layers for partial finishes: whole finishes then cost what they cost without partial frames
+        (for changed="auto" while most of the frame changes each frame). A later finish(s, changed) starts them
+        again, from a whole finish."""
+        self._partial = False
+        self._raw = None
+        self._layers_ok = False
+
     def can_redo(self, size) -> bool:
         """True when finish(s, changed) on a frame of this size will redo only what the rects affect (each lined
         up on GRID and grown by REACH), not the whole frame: the look has a partial finish and its kept layers are
