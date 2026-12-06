@@ -230,6 +230,7 @@ def test_on_the_gpu_path_a_shell_has_holes_and_the_reels_show_through_them(gpu):
     c = ui.cassette
     assert c.shell == "black-label"
     assert c.front.get_at(c.windows[0].center).a < 120  # the mask cut a hole in the JPEG front
+    assert c.front.get_at((2, 2)).a < 120  # and its round corners: no grey square of the JPEG past the shell
     assert c._spun and all(t.get_at((x, y)).a == 255 for t in c._spun.values() for x, y in ((2, 2), (t.get_width() // 2, t.get_height() // 2)))
     assert screen.surface.get_at(c.windows[0].move(TAPE_AT).center).a == 255  # solid on the frame the GPU is sent
     jpeg = pixels.ready(pygame.Surface((2, 2), 0, 24))
