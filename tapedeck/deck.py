@@ -415,14 +415,15 @@ class Deck:
         self.cue = Cue(kind, self._clock(), self.now().key, target)
 
     def _transport(self, command, cue=None):
+        """True if it was asked for."""
         if not self._usable():
-            return
+            return False
         self._seek = None
         waiting = self._stopping or self._after
         self._new_turn()
         if waiting and command == "play_pause":
             self.cue = None  # it has been stopped already, so there is only the new song to call off
-            return
+            return True
         if cue:
             self.start_cue(cue)
         player, qid = self.selected, self.queue_id()
@@ -430,7 +431,7 @@ class Deck:
         if self.rescue.busy(qid):
             self.cue = None
             self.say("Still putting your list back.")
-            return
+            return False
 
         def done(result, error):
             self.done(result, error)
@@ -448,6 +449,7 @@ class Deck:
                 self.rescue.when_ready(send, hold=lambda: send("play"))
         else:
             self.rescue.when_ready(send)
+        return True
 
     def _denon(self):
         """True for a Denon (HEOS) speaker that is played to by its own HEOS way."""
@@ -552,8 +554,12 @@ class Deck:
         self._from_still(turn, go)
 
     def play_pause(self):
+        """Play or pause. Says which it asked for, "play" or "stop", or None if it could not."""
         self.cue = None
-        self._transport("play_pause")
+        stopping = bool(self._stopping or self._after) or self.now().state == "playing"
+        if self._transport("play_pause"):
+            return "stop" if stopping else "play"
+        return None
 
     def next(self):
         self._step(1, "next")
@@ -801,16 +807,18 @@ class Deck:
         return out + {"all": ["Rpt"], "one": ["Rpt 1"]}.get(q.get("repeat_mode"), [])
 
     def seek(self, direction):
+        """Wind on or back. True if it will."""
         if not self._usable():
-            return
+            return False
         n = self.now()
         if not n.title:
-            return
+            return False
         if n.live:
             self.say("Live radio cannot be wound.")
-            return
+            return False
         target = min(max(0.0, n.elapsed + direction * SEEK_STEP), max(0.0, n.duration - 2))
         self._seek = (target, self._clock() + SEEK_WAIT, direction)
+        return True
 
     def nudge_volume(self, direction):
         if not self._usable():

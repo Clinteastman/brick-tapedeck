@@ -52,8 +52,10 @@ def short_output(label):
 
 
 class App:
-    def __init__(self, client, config, state, local=None, clock=time.monotonic, link=None, voice=None, power=None, leds=None, extras=None, display=None):
+    def __init__(self, client, config, state, local=None, clock=time.monotonic, link=None, voice=None, power=None, leds=None, extras=None, display=None, sounds=None):
         self.client, self.config, self.state = client, config, state
+        self.sounds = sounds
+        self._whirring = False  # while the reels wind
         # LOOK, COLOUR and DIMMER, shared by the Brick apps (brick-ui); away from the Brick, kept with the state
         self.display = display or settings.Settings("tapedeck", state.path.parent / "brick-ui.json")
         self.look = self.display.look()
@@ -66,6 +68,10 @@ class App:
             local.output = state.get("sound_output") or ""
         if self.local and (config["brick_player"] or state.get("brick_player")):
             self.local.start()
+        if sounds and local is not None and local.output:
+            local.look()  # so the key sounds can find the Brick's Sound out
+        if sounds:
+            sounds.use(self._sound_out())
         self.link = link
         self._link_due = 0.0
         self.wake = Wake()
@@ -120,6 +126,12 @@ class App:
 
     def tick(self):
         self.check_wake()
+        if self.sounds:
+            self.sounds.use(self._sound_out())
+            self.sounds.tick()
+            if self._whirring and (not self.deck.winding or self.screen != DECK):
+                self._whirring = False
+                self.sounds.unwind()
         self._log_after_waking()
         self.client.pump()
         self.deck.tick()
@@ -459,6 +471,7 @@ class App:
             *self._led_row(),
             ("Display", "Open", "Look, colour, dimmer and the tape"),
             ("Screen off", SCREEN_WORDS[self.screen_limit()], "While the Brick plays and no button is pressed"),
+            *self._key_sounds_row(),
             *self._sound_row(),
             ("Settings", "Open", "Music Assistant address, token and away from home"),
             *self._extras_row(),
@@ -490,6 +503,33 @@ class App:
         self.local.choose_output(name)
         if was_on:
             self.deck.say(f"This Brick plays through {short_output(label)} in a moment.")
+
+    @property
+    def key_sounds(self):
+        return self.state.get("key_sounds", True) is not False
+
+    def _key_sounds_row(self):
+        if not self.sounds:
+            return []
+        return [("Key sounds", "On" if self.key_sounds else "Off", "A clunk from each key, and a whirr as it winds")]
+
+    def _sound_out(self):
+        """Where the key sounds go: the Brick's own Sound out while it is plugged in, else the usual one."""
+        local = self._local
+        if local is not None and local.output and local.output_here():
+            return local.output
+        return ""
+
+    def sound(self, name, delay=0.0):
+        """Play a key sound on the Brick, unless they are turned off."""
+        if self.sounds and self.key_sounds:
+            self.sounds.play(name, delay)
+
+    def _whirr(self, button):
+        """Whirr while the reels wind: from the press until the wind is done, as they turn."""
+        if self.sounds and self.key_sounds:
+            self._whirring = True
+            self.sounds.wind("ffwd" if button == "right" else "rewind")
 
     def _extras_row(self):
         if not (self.extras and self.extras.possible):
@@ -726,7 +766,9 @@ class App:
                 self.client.use_token(self.config.token())
                 d.say("Trying again.")
             else:
-                d.play_pause()
+                said = d.play_pause()
+                if said:
+                    self.sound(said)  # on the press, not when Music Assistant answers
         elif button == "b":
             self.show(SHELF)
         elif button == "x":
@@ -738,7 +780,8 @@ class App:
         elif button == "r1":
             d.next()
         elif button in ("left", "right"):
-            d.seek(1 if button == "right" else -1)
+            if d.seek(1 if button == "right" else -1):
+                self._whirr(button)
         elif button in ("up", "down"):
             d.nudge_volume(1 if button == "up" else -1)
         elif button == "select":
@@ -777,6 +820,11 @@ class App:
             self._choose_sound(-1 if button == "left" else 1)
         elif name == "LEDs":
             self.state.set("leds", self.state.get("leds", True) is False)
+        elif name == "Key sounds":
+            self.state.set("key_sounds", not self.key_sounds)
+            if not self.key_sounds:
+                self._whirring = False
+                self.sounds.hush()
         else:
             self.deck.change_option(self.option_cursor)
 
