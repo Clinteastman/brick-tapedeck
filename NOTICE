@@ -13,7 +13,8 @@ the spools, sprockets and their light in art/deck, made by tools/make_deck.py.
 The deck (art/deck/deck.jpg) and the tape shells and tape packs in art/shells were
 made with Google's Gemini image model, from our own drawings and prompts, and then cut
 and baked for the app by tools/make_shells.py. So was the shape of the labels in
-art/labels-holes, which tools/make_labels.py cuts for that shell. Google claims no
+art/labels-holes, which tools/make_labels.py cuts for that shell, and the see-through
+shells' backs and glass maps in art/shells/glass. Google claims no
 ownership of them. As far as any copyright exists in them, they are offered under the
 same MIT licence as the rest of Tape Deck.
 

@@ -300,6 +300,10 @@ class UI:
         seconds = min(0.1, now - self._frame) if self._frame else 0.0
         self._frame = now
         self._moving_tape(now)
+        a = self.app
+        if self.eject.kind or a.screen != DECK or a.tape != "real" or a.deck.confirm or a.menu:
+            self.cassette.bend(3)  # a see-through shell's inside, bent while it is not on view
+        a.bending = self.cassette.bending
         self.eject.prepare()
         if self.eject.kind == OUT:
             # the deck stays as it was until the tape is out of it
@@ -534,8 +538,8 @@ class UI:
             self.cassette.turn(seconds * speed, progress)
             if self.app.tape == "dots":
                 moved += self.dots.move(self.p, self.cassette.angle)
-            else:
-                moved += self.cassette.move(self.screen, TAPE_AT, progress)
+        if self.app.tape == "real" and (speed or self.cassette.bending):  # turning, or a see-through shell bending
+            moved += self.cassette.move(self.screen, TAPE_AT, progress)
         return moved + self._readout(fresh)
 
     def _readout(self, fresh):

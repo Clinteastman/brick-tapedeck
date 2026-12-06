@@ -8,11 +8,14 @@ import pytest
 
 from tapedeck.cassette import ORIGINAL, PLATE_AT, REELS, Cassette, kinds
 from tapedeck.eject import AT as TAPE_AT
+from tapedeck.seethrough import MAPS
 from test_looks import gpu  # noqa: F401  (the GPU path, as on the Brick)
 
 ART = Path(__file__).parent.parent / "art"
 INFO = json.loads((ART / "shells" / "shells.json").read_bytes())
 SPECS = {s["name"]: s for s in INFO["shells"]}
+SEE = [n for n, s in SPECS.items() if s.get("glass")]  # the see-through shells
+SOLID = [n for n in SPECS if n not in SEE]
 
 
 @pytest.fixture
@@ -43,9 +46,12 @@ def test_every_shell_has_its_pictures():
         assert (shells / f"{s['file']}.jpg").is_file() and (shells / f"{s['file']}-mask.png").is_file()
         assert (shells / f"pack-{s['tape']}.png").is_file()
         assert s["window"] in INFO["windows"] and s["label"] in ("art", "strip")
+        if s.get("glass"):
+            for name in (s["back"], s["veil"], s["light"], *(f"{s['name']}-{m}.png" for m in MAPS)):
+                assert (shells / "glass" / name).is_file(), name
     for window in ("holes",):
         assert {p.name for p in (ART / f"labels-{window}").glob("*.png")} == {p.name for p in (ART / "labels").glob("*.png")}
-    for name in ("strip.png", "strip-shade.png"):
+    for name in ("strip.png", "strip-shade.png", "strip-low.png", "strip-low-shade.png"):
         assert (shells / name).is_file()
     assert (ART / "fonts" / "Caveat.ttf").is_file() and (ART / "deck" / "deck.jpg").is_file()
 
@@ -65,7 +71,8 @@ def test_each_shell_goes_on_and_draws(tape, name):
     assert tape.use(name) and not tape.use(name)
     assert tape.front.get_size() == tape.size
     spec = SPECS[name]
-    assert len(tape.windows) == (2 if INFO["windows"][spec["window"]] is None else 3)
+    assert len(tape.windows) == (2 if spec.get("glass") or INFO["windows"][spec["window"]] is None else 3)
+    assert (tape.inside is not None) == bool(spec.get("glass"))
     label(tape)
     tape.draw(tape.screen, (16, 10), 0.4)
     whole = tape.whole(0.4)
@@ -233,7 +240,7 @@ def test_none_of_the_deck_shows_beside_a_solid_tape():
     pygame.display.set_mode((8, 8))
     try:
         deck = pygame.image.load(str(ART / "deck" / "deck.jpg")).convert()
-        for s in INFO["shells"]:
+        for s in (SPECS[n] for n in SOLID):
             mask = pygame.image.load(str(ART / "shells" / f"{s['file']}-mask.png")).convert_alpha()
             screen = deck.copy()
             cover = pygame.Surface(mask.get_size(), pygame.SRCALPHA)
@@ -246,3 +253,118 @@ def test_none_of_the_deck_shows_beside_a_solid_tape():
                 assert max(seen) < 24, (s["name"], box)
     finally:
         pygame.display.quit()
+
+
+# the see-through shells
+
+
+def test_there_are_see_through_shells_clear_smoked_and_metal():
+    assert {"clear", "smoked-band", "metal-view"} <= set(SEE) and len(SOLID) >= 10
+
+
+@pytest.mark.parametrize("name", SEE)
+def test_a_see_through_shell_has_nothing_past_its_edge(tape, name):
+    """Round the shell it is black, as the deck is round every tape: its back too, not only its front."""
+    back = pygame.image.load(str(ART / "shells" / "glass" / SPECS[name]["back"]))
+    veil = pygame.image.load(str(ART / "shells" / "glass" / SPECS[name]["veil"]))
+    for xy in ((1, 1), (back.get_width() - 2, 1), (1, back.get_height() - 2)):  # the round corners
+        assert max(back.get_at(xy)[:3]) < 16 and veil.get_at(xy).a < 16
+
+
+def test_a_see_through_shell_bends_what_is_behind_it(tape):
+    tape.use("clear")
+    label(tape)
+    tape.draw(tape.screen, (16, 10), 0.4)
+    inside = tape.inside
+    assert inside.bake is not None and tape.bending and not inside.settled
+    flat = inside.behind.copy()
+    inside.bake.finish()
+    assert inside.settled and not tape.bending
+    bent = pygame.image.tobytes(inside.view, "RGB")
+    assert bent != pygame.image.tobytes(flat, "RGB")
+    # and the holes show the deck as the back has it: no plastic in them
+    x, y = REELS[0]
+    assert inside.view.get_at((x, y + 40)) == flat.get_at((x, y + 40))
+
+
+def test_when_a_pack_grows_only_its_part_is_bent_again_and_drawn(tape):
+    tape.use("clear")
+    label(tape)
+    tape.draw(tape.screen, (16, 10), 0.1)
+    tape.inside.bake.finish()
+    tape.move(tape.screen, (16, 10), 0.1)
+    before = tape.inside.sizes
+    progress = 0.1
+    while tape._sizes(progress) == before:
+        progress += 0.002
+    tape.move(tape.screen, (16, 10), progress)
+    assert tape.bending
+    changed = [i for i in (0, 1) if tape.inside.sizes[i] != before[i]]
+    assert changed and tape.inside.bake.busy
+    tape.inside.bake.finish()
+    places = tape.move(tape.screen, (16, 10), progress)
+    shown = [p for p in places if p.w > 130]  # the parts bent again, not the reels in their holes
+    assert shown and all(p.colliderect(tape.windows[changed[0]].move(16, 10)) for p in shown)
+    assert all(p.w < tape.size[0] * 0.75 for p in shown)  # a pack's part, not the whole tape
+
+
+def test_a_see_through_tape_lets_the_deck_through_while_it_slides(tape):
+    tape.use("clear")
+    label(tape)
+    whole = tape.whole(0.4)
+    x, y = REELS[0]
+    assert whole.get_at((496, 170)).a < 200  # the plastic above the window: the deck shows through
+    assert whole.get_at((x - 90, y)).a > 250  # a pack: solid
+    assert whole.get_at((2, 2)).a < 16  # nothing past the corner
+
+
+def test_the_tape_screen_keeps_frames_coming_while_a_shell_bends(rig, monkeypatch):
+    from tapedeck import cassette
+    from tapedeck.power import NORMAL, REELS as PACE
+    from tapedeck.ui import H, UI, W
+
+    monkeypatch.setattr(cassette, "FIRST_MS", 0.01)  # a step a frame: the PC is many times quicker than the Brick
+
+    pygame.display.init()
+    pygame.font.init()
+    rig.play("den", "library://album/album0")
+    ui = UI(rig.app, pygame.display.set_mode((W, H)), ART)
+    rig.until(lambda: ui.eject.ready)
+    rig.app.state.set("shell", "smoked-band")
+    rig.app.deck.reel_speed = lambda: 0  # paused: the reels do not keep it going
+    ui.draw()
+    ui.draw()
+    assert ui.cassette.inside and rig.app.bending and rig.app.pace(False) >= PACE > NORMAL
+    for _ in range(2000):
+        if not rig.app.bending:
+            break
+        ui.draw()
+    assert ui.cassette.inside.settled and not rig.app.bending
+
+
+def test_on_the_gpu_path_a_see_through_shell_is_solid_on_the_frame(gpu):
+    from tapedeck.ui import TAPE_AT
+
+    ui, screen = gpu
+    ui.app.state.set("shell", "clear")
+    ui.show(screen)
+    c = ui.cassette
+    assert c.inside is not None
+    c.inside.bake.finish()
+    ui.show(screen)
+    for xy in ((496, 100), (REELS[0][0] - 90, REELS[0][1]), c.windows[0].center):
+        assert screen.surface.get_at((TAPE_AT[0] + xy[0], TAPE_AT[1] + xy[1])).a == 255
+
+
+def test_bending_while_the_tape_is_not_on_view_draws_the_reels_again(tape, monkeypatch):
+    from tapedeck import cassette
+
+    monkeypatch.setattr(cassette, "FIRST_MS", 0.01)  # a step at a time, so the reels are made before it is all bent
+    tape.use("clear")
+    label(tape)
+    tape.draw(tape.screen, (16, 10), 0.4)
+    tape.move(tape.screen, (16, 10), 0.4)
+    assert any(k[0] == 0 for k in tape._spun)
+    while tape.bending:
+        tape.bend(50)
+    assert not any(k[0] == 0 for k in tape._spun)  # made over the unbent inside: made again

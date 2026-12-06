@@ -19,7 +19,8 @@ On the Brick, with the LEDs following the artwork:
   dot-matrix, each with its own colours and a dimmer. The tape can be the real one, made of
   dots, or a small icon with the cover (Options, Display).
 - Pick the tape's shell, or Random for one per song. Some came with only a paper strip, and the
-  song is written on it by hand (Options, Display).
+  song is written on it by hand (Options, Display). Clear, smoked and metal-framed shells show
+  the whole of the tape inside, bent by their thick plastic.
 - The LEDs take the artwork's colour and turn round the sticks like the reels.
 - A queue you can see and change: play next, add, move and remove, or go back to what has played.
 - Carries on with similar music when the queue ends, if you like (Options, Keep playing).
@@ -153,7 +154,8 @@ python -m pytest
 ssh key first, or it asks for the password several times.
 `tools/package.py` makes the zip for a release.
 `tools/make_labels.py` draws the worn labels, `tools/make_deck.py` the spools, and `tools/shots.py` makes the pictures.
-`tools/make_shells.py` bakes the deck, its sprocket and the tape shells from the image model's pictures; run it after
+`tools/make_shells.py` bakes the deck and the tape shells from the image model's pictures, and the see-through shells'
+glass maps with brick-ui's `tools/glass_maps.py` (a checkout in `~/github/brick-ui`, or set `BRICK_UI`); run it after
 `tools/make_deck.py`, which still draws a deck and sprocket of its own.
 
 ## Licence and thanks

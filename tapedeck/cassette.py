@@ -1,7 +1,8 @@
 """The moving cassette. The original tape's pictures come from SideB (Apache-2.0), see NOTICE.
 
 The other shells, their tape packs and the deck are photo-real pictures baked by tools/make_shells.py (see
-NOTICE). Every shell has the original's reels. The worn paper labels in art/labels are our own, made by tools/make_labels.py.
+NOTICE). Every shell has the original's reels. A see-through shell shows the whole of its inside, bent by its
+plastic (seethrough.py). The worn paper labels in art/labels are our own, made by tools/make_labels.py.
 """
 
 import json
@@ -13,6 +14,7 @@ from pathlib import Path
 import pygame
 
 from .pixels import ready
+from .seethrough import Inside
 
 ART = Path(__file__).resolve().parent.parent / "art"
 NATIVE = (992, 584)
@@ -32,6 +34,7 @@ RED, CREAM, INK = (196, 64, 52), (240, 232, 214), (38, 34, 32)
 ORIGINAL = "original"  # the app's first tape, SideB's drawn shell
 PHOTO_HOLE = 64  # half the square round a photo shell's hub hole (the hole is 62 across the middle)
 PEN = (34, 44, 110)  # the ink the song is written on a strip in
+BEND_MS, FIRST_MS = 3, 8  # how long a frame may bend a see-through shell's inside for; more until its first bend
 
 
 def kinds(art):
@@ -75,6 +78,8 @@ class Cassette:
         self._pens = {}
         self._strip_art = None
         self._behind = None  # (deck picture, where the tape's top left is on it): what the holes show
+        self._insides = {}  # shell name: a see-through shell's inside, kept for a shell or two
+        self.inside = None
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
         load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
         self._sideb_roll = self._roll_art = load("taperoll")
@@ -110,12 +115,13 @@ class Cassette:
         else:
             self._shell = self._front_of(spec)
             self._roll_art = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['tape']}.png")))
-            hole, window = PHOTO_HOLE, self._info["windows"].get(spec["window"])
+            hole, window = PHOTO_HOLE, None if spec.get("glass") else self._info["windows"].get(spec["window"])
         self.windows = [self._rect(cx - hole, cy - hole, hole * 2, hole * 2) for cx, cy in REELS]
         self._liner = None
         if window:
             self.windows.append(self._rect(*window))
             self._liner = self._liner_for(spec) if spec else None
+        self.inside = self._inside_for(spec) if spec and spec.get("glass") else None
         self.front = self._shell
         self._spun, self._rolls, self._labels = {}, {}, {}
         self._shown = [None, None, None]
@@ -138,6 +144,32 @@ class Cassette:
             front.blit(ready(pygame.image.load(str(folder / f"{spec['file']}-mask.png"))), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
             self._fronts[spec["name"]] = pygame.transform.smoothscale(front, self.size) if self.k != 1 else front
         return self._fronts[spec["name"]]
+
+    def _inside_for(self, spec):
+        """A see-through shell's inside: made once (about half a second on the Brick), kept for a shell or two."""
+        if spec["name"] not in self._insides:
+            if len(self._insides) > 1:
+                self._insides.clear()
+            self._insides[spec["name"]] = Inside(self._folder / "shells", spec, [(self._s(x), self._s(y)) for x, y in REELS])
+        return self._insides[spec["name"]]
+
+    @property
+    def bending(self):
+        """A see-through shell's inside is still being bent."""
+        return bool(self.inside and self.inside.bake and self.inside.bake.busy)
+
+    def bend(self, ms):
+        """Bend some of a see-through shell's inside while the tape is not on view at rest (the slide, the lists)."""
+        if self.inside:
+            for place in self.inside.work(ms):  # shown next time the tape is drawn whole
+                self._stale(place)
+
+    def _stale(self, place):
+        """The inside has changed here: the reels in their holes are drawn again over it."""
+        for i in (0, 1):
+            if self.windows[i].colliderect(place):
+                self._spun = {k: v for k, v in self._spun.items() if k[0] != i}
+                self._shown[i] = None
 
     def _liner_for(self, spec):
         """The liner sheet behind the reels, as much of it as the window shows, lit from above."""
@@ -223,10 +255,11 @@ class Cassette:
 
     def _strip(self, front, title, sub, fit):
         """The paper strip that came in the box, with the song written on it in pen, stuck on a little crooked."""
-        if self._strip_art is None:
+        stem = "strip-low" if self._spec.get("strip") == "low" else "strip"
+        if self._strip_art is None or self._strip_art[0] != stem:
             folder = self._folder / "shells"
-            self._strip_art = (ready(pygame.image.load(str(folder / "strip.png"))), ready(pygame.image.load(str(folder / "strip-shade.png"))))
-        paper, shade = self._strip_art
+            self._strip_art = (stem, ready(pygame.image.load(str(folder / f"{stem}.png"))), ready(pygame.image.load(str(folder / f"{stem}-shade.png"))))
+        _, paper, shade = self._strip_art
         paper = paper.copy()
         w, h = paper.get_size()
         artist = sub.split(",")[0].strip() if sub else ""
@@ -238,7 +271,7 @@ class Cassette:
         words = pen.render(fit(pen, text, room), True, PEN)
         paper.blit(words, (48, (h - words.get_height()) // 2 - 2))
         paper = pygame.transform.rotozoom(paper, -0.6, 1)
-        x0, y0, x1, y1 = self._info["strip"]
+        x0, y0, x1, y1 = self._info["low_strip" if self._spec.get("strip") == "low" else "strip"]
         if self.k != 1:
             paper = pygame.transform.smoothscale(paper, (self._s(paper.get_width()), self._s(paper.get_height())))
             shade = pygame.transform.smoothscale(shade, (self._s(shade.get_width()), self._s(shade.get_height())))
@@ -300,6 +333,11 @@ class Cassette:
 
     def draw(self, screen, at, progress):
         """The whole tape."""
+        if self.inside:  # what is seen through it, then the shell over it
+            self.inside.packs(self._sizes(progress), self._roll)
+            for place in self.inside.bake.take_changes() if self.inside.bake else []:
+                self._stale(place)  # what it has bent so far is drawn now, the reels over it too
+            screen.blit(self.inside.view, at)
         screen.blit(self.front, at)
         self._shown = [None, None, None]
         self.move(screen, at, progress)
@@ -307,6 +345,13 @@ class Cassette:
     def move(self, screen, at, progress):
         """Draw only the windows that have changed. Returns the places that did."""
         out = []
+        if self.inside:  # a pack has grown, or more of the inside is bent: that part again, with the shell over it
+            self.inside.packs(self._sizes(progress), self._roll)
+            for place in self.inside.work(BEND_MS if self.inside.settled else FIRST_MS):
+                screen.blit(self.inside.view, place.move(at), place)
+                screen.blit(self.front, place.move(at), place)
+                out.append(place.move(at))
+                self._stale(place)
         for i in (0, 1):
             frame = self._frame(i)
             if self._shown[i] != frame:
@@ -323,7 +368,9 @@ class Cassette:
         if (i, frame) not in self._spun:
             area = self.windows[i]
             picture = ready(pygame.Surface(area.size), alpha=False)
-            if self._behind:  # the deck shows through the hole
+            if self.inside:  # its inside, as bent so far
+                picture.blit(self.inside.view, (0, 0), area)
+            elif self._behind:  # the deck shows through the hole
                 deck, at = self._behind
                 picture.blit(deck, (0, 0), area.move(at))
             else:
@@ -355,6 +402,10 @@ class Cassette:
     def whole(self, progress):
         """The tape by itself, with holes where the sprockets go."""
         out = pygame.Surface(self.size, pygame.SRCALPHA)
+        if self.inside:  # not bent, and the deck under it shows through the veil: the deck moves under it
+            out.blit(self.inside.veil, (0, 0))
+            self.inside.draw_packs(out, self._sizes(progress), self._roll, self.inside.veil)
+            out.blit(self.inside.light, (0, 0))
         for i, (cx, cy) in enumerate(REELS):
             spool = self._wheel("spool", self._frame(i))
             out.blit(spool, spool.get_rect(center=(self._s(cx), self._s(cy))))
@@ -383,6 +434,10 @@ class Cassette:
 
     def _step(self, radius):
         return max(2, int(round(radius * 2 * self.k / 4)) * 4)
+
+    def _sizes(self, progress):
+        """A see-through shell's pack sizes: in steps of 8 px, as each step bends a part again."""
+        return tuple(max(2, int(round(r * 2 * self.k / 8)) * 8) for r in roll_sizes(progress))
 
     def _roll(self, size):
         if size not in self._rolls:

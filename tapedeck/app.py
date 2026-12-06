@@ -100,6 +100,7 @@ class App:
         self.option_cursor = 0
         self._player_at = None
         self.quit = False
+        self.bending = False  # the tape screen is bending a see-through shell: keep frames coming
         self._asked_player = False
         self._want_brick = bool(self.local and self.local.on and not self.deck.selected)
         self._clock = clock
@@ -605,7 +606,7 @@ class App:
         busy = held or self._clock() - self.last_press < RECENT or self.deck.cue or self.deck.winding
         if busy or (self.voice and self.voice.state != IDLE):
             return FAST
-        return REELS if self.screen == DECK and self.deck.reel_speed() else NORMAL
+        return REELS if self.screen == DECK and self.deck.reel_speed() or self.bending else NORMAL
 
     def _on_setup(self, button):
         if button == "b":
