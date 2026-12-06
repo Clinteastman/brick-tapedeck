@@ -338,6 +338,7 @@ class Cassette:
                 wheel = self._wheel(part, frame)
                 picture.blit(wheel, wheel.get_rect(center=(self._s(REELS[i][0]) - area.x, self._s(REELS[i][1]) - area.y)))
             picture.blit(self.front, (0, 0), area)
+            picture.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MAX)  # solid, though the copies above may leave its alpha byte at 0
             self._spun[i, frame] = picture
         return self._spun[i, frame]
 

@@ -17,6 +17,11 @@ def ready(surf, alpha=True):
     if FRAME is None:
         return surf
     out = surf.convert(FRAME)
-    if not alpha and out.get_flags() & pygame.SRCALPHA:
+    if alpha and not out.get_flags() & pygame.SRCALPHA:
+        # a picture with no alpha of its own (a JPEG) still gets room for some, and blends where it has it
+        keep = pygame.Surface(out.get_size(), pygame.SRCALPHA, 32)
+        keep.blit(out, (0, 0))
+        out = keep.convert(FRAME)
+    if not alpha and out.get_masks()[3]:  # the frame's layout has an alpha byte, even with blending off
         out.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MAX)
     return out

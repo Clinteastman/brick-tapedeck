@@ -7,6 +7,7 @@ import pygame
 import pytest
 
 from tapedeck.cassette import ORIGINAL, PLATE_AT, REELS, Cassette, kinds
+from test_looks import gpu  # noqa: F401  (the GPU path, as on the Brick)
 
 ART = Path(__file__).parent.parent / "art"
 INFO = json.loads((ART / "shells" / "shells.json").read_bytes())
@@ -217,3 +218,19 @@ def test_the_playing_screen_redraws_when_the_shell_changes(rig):
     rig.app.state.set("shell", "white")
     ui.draw()
     assert ui.cassette.shell == "white" and pygame.image.tobytes(ui.screen, "RGB") != black
+
+
+def test_on_the_gpu_path_a_shell_has_holes_and_the_reels_show_through_them(gpu):
+    from tapedeck import pixels
+    from tapedeck.ui import TAPE_AT
+
+    ui, screen = gpu
+    ui.app.state.set("shell", "black-label")
+    ui.show(screen)
+    c = ui.cassette
+    assert c.shell == "black-label"
+    assert c.front.get_at(c.windows[0].center).a < 120  # the mask cut a hole in the JPEG front
+    assert c._spun and all(t.get_at((x, y)).a == 255 for t in c._spun.values() for x, y in ((2, 2), (t.get_width() // 2, t.get_height() // 2)))
+    assert screen.surface.get_at(c.windows[0].move(TAPE_AT).center).a == 255  # solid on the frame the GPU is sent
+    jpeg = pixels.ready(pygame.Surface((2, 2), 0, 24))
+    assert jpeg.get_flags() & pygame.SRCALPHA
