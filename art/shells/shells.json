@@ -1,0 +1,207 @@
+{
+ "shells": [
+  {
+   "name": "black-label",
+   "file": "02-black-label",
+   "caption": "Black, big label",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "hub": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "black-matte",
+   "file": "03-black-matte",
+   "caption": "Black matte",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "hub": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "black-ribbed",
+   "file": "04-black-ribbed",
+   "caption": "Black, ribbed",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "hub": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "navy",
+   "file": "05-navy",
+   "caption": "Navy",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "hub": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "black",
+   "file": "07-black",
+   "caption": "Black, strip",
+   "window": "standard",
+   "label": "strip",
+   "tape": "brown",
+   "hub": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "black-hi",
+   "file": "08-black-hi",
+   "caption": "Black hi-end",
+   "window": "holes",
+   "label": "strip",
+   "tape": "black",
+   "hub": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "grey",
+   "file": "09-grey",
+   "caption": "Grey",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "hub": "white",
+   "liner": [
+    150,
+    152,
+    156
+   ]
+  },
+  {
+   "name": "slate",
+   "file": "10-slate",
+   "caption": "Slate",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "hub": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "white",
+   "file": "11-white",
+   "caption": "Off-white",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "hub": "white",
+   "liner": [
+    196,
+    194,
+    188
+   ]
+  },
+  {
+   "name": "white-small",
+   "file": "12-white-small",
+   "caption": "White, small window",
+   "window": "slit",
+   "label": "art",
+   "tape": "brown",
+   "hub": "white",
+   "liner": [
+    196,
+    194,
+    188
+   ]
+  },
+  {
+   "name": "ceramic",
+   "file": "13-ceramic",
+   "caption": "White ceramic",
+   "window": "slit",
+   "label": "strip",
+   "tape": "black",
+   "hub": "white",
+   "liner": [
+    196,
+    194,
+    188
+   ]
+  },
+  {
+   "name": "red",
+   "file": "14-red",
+   "caption": "Red",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "hub": "white",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  }
+ ],
+ "windows": {
+  "standard": [
+   380,
+   203,
+   236,
+   124
+  ],
+  "slit": [
+   440,
+   254,
+   112,
+   20
+  ],
+  "holes": null
+ },
+ "strip": [
+  150,
+  56,
+  842,
+  116
+ ],
+ "patches": {
+  "slit": [
+   298,
+   84,
+   294,
+   249
+  ],
+  "holes": [
+   298,
+   84,
+   294,
+   249
+  ]
+ }
+}

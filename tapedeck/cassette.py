@@ -1,17 +1,20 @@
-"""The moving cassette. Tape pictures come from SideB (Apache-2.0), see NOTICE.
+"""The moving cassette. The original tape's pictures come from SideB (Apache-2.0), see NOTICE.
 
-The worn paper labels in art/labels and the turning parts in art/deck are our own,
-made by tools/make_labels.py and tools/make_deck.py.
+The other shells, their hubs and packs, the deck and its sprocket are photo-real pictures baked by
+tools/make_shells.py (see NOTICE). The worn paper labels in art/labels are our own, made by tools/make_labels.py.
 """
 
+import json
 import math
 import time
 import zlib
+from pathlib import Path
 
 import pygame
 
 from .pixels import ready
 
+ART = Path(__file__).resolve().parent.parent / "art"
 NATIVE = (992, 584)
 PLATE_AT = (52, 40)
 REELS = ((292, 264), (700, 264))
@@ -26,6 +29,18 @@ FRAMES = 90
 HEART = (".##.##.", "#+#####", "#######", "#######", ".#####.", "..###..", "...#...")
 STICKER_AT, DOT = (792, 306), 9
 RED, CREAM, INK = (196, 64, 52), (240, 232, 214), (38, 34, 32)
+ORIGINAL = "original"  # the app's first tape, SideB's drawn shell
+PHOTO_HOLE = 64  # half the square round a photo shell's hub hole (the hole is 62 across the middle)
+PEN = (34, 44, 110)  # the ink the song is written on a strip in
+
+
+def kinds(art):
+    """The shells there are, as {name: caption}: the original first, then the baked ones in their order."""
+    try:
+        info = json.loads((art / "shells" / "shells.json").read_bytes())
+    except (OSError, ValueError):
+        info = {"shells": []}
+    return {ORIGINAL: "Original", **{s["name"]: s["caption"] for s in info["shells"]}}
 
 
 def stage_for(year, this_year):
@@ -51,9 +66,18 @@ def roll_sizes(progress):
 class Cassette:
     def __init__(self, art, scale):
         self.k = scale
+        try:
+            self._info = json.loads((art / "shells" / "shells.json").read_bytes())
+        except (OSError, ValueError):
+            self._info = {"shells": [], "windows": {}, "patches": {}}
+        self._specs = {s["name"]: s for s in self._info["shells"]}
+        self._fronts = {}  # shell name: its front, kept for a shell or two
+        self._pens = {}
+        self._strip_art = None
+        self._behind = None  # (deck picture, where the tape's top left is on it): what the holes show
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
         load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
-        self._roll_art = load("taperoll")
+        self._sideb_roll = self._roll_art = load("taperoll")
         turning = lambda n, size: pygame.transform.smoothscale(ready(pygame.image.load(str(art / "deck" / f"{n}.png"))), (self._s(size),) * 2)  # noqa: E731
         self._parts = {"spool": turning("spool", 120), "sprocket": turning("sprocket", 72), "light": turning("light", 120)}
         self._turned = {}
@@ -65,13 +89,71 @@ class Cassette:
         full = pygame.Surface(NATIVE, pygame.SRCALPHA)
         full.blit(load("tapeA"), PLATE_AT)
         full.blit(load("tapeBase"), (0, 0))
-        self._shell = pygame.transform.smoothscale(full, self.size)
-        self.front = self._shell
-        self.windows = [self._rect(cx - HOLE, cy - HOLE, HOLE * 2, HOLE * 2) for cx, cy in REELS]
-        self.windows.append(self._rect(*WINDOW))
+        self._original = pygame.transform.smoothscale(full, self.size)
         self.angle = [0.0, 0.0]
-        self._spun = {}
+        self.shell = self.sticker = None
+        self.use(ORIGINAL)
+
+    def use(self, shell, sticker="own"):
+        """Put the tape in this shell, with its own label ("own") or the big cover-art label ("big"). Returns
+        whether anything changed; then the label must be set again."""
+        if shell not in self._specs:
+            shell = ORIGINAL
+        if (shell, sticker) == (self.shell, self.sticker):
+            return False
+        self.shell, self.sticker = shell, sticker
+        spec = self._spec = self._specs.get(shell)
+        if spec is None:
+            self._shell, self._hub, self._liner = self._original, "spool", None
+            self._roll_art = self._sideb_roll
+            hole, window = HOLE, WINDOW
+        else:
+            self._shell = self._front_of(spec)
+            self._hub = "hub-" + spec["hub"]
+            if self._hub not in self._parts:
+                self._parts[self._hub] = self._load_turning("shells", self._hub, PHOTO_HOLE * 2 + 4)
+            self._roll_art = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['hub']}-{spec['tape']}.png")))
+            hole, window = PHOTO_HOLE, self._info["windows"].get(spec["window"])
+        self.windows = [self._rect(cx - hole, cy - hole, hole * 2, hole * 2) for cx, cy in REELS]
+        self._liner = None
+        if window:
+            self.windows.append(self._rect(*window))
+            self._liner = self._liner_for(spec) if spec else None
+        self.front = self._shell
+        self._spun, self._rolls, self._labels = {}, {}, {}
         self._shown = [None, None, None]
+        return True
+
+    def behind(self, deck, at):
+        """What shows through the holes: the deck picture, with the tape's top left at `at` on it (None: dark)."""
+        if self._behind is None or deck is not self._behind[0] or tuple(at) != self._behind[1]:
+            self._behind = (deck, tuple(at)) if deck is not None else None
+            self._spun = {}
+            self._shown = [None, None, None]
+
+    def _front_of(self, spec):
+        """A baked shell's front: its colour, with its alpha laid in from the mask."""
+        if spec["name"] not in self._fronts:
+            if len(self._fronts) > 2:
+                self._fronts.clear()
+            folder = self._folder / "shells"
+            front = ready(pygame.image.load(str(folder / f"{spec['file']}.jpg")))
+            front.blit(ready(pygame.image.load(str(folder / f"{spec['file']}-mask.png"))), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            self._fronts[spec["name"]] = pygame.transform.smoothscale(front, self.size) if self.k != 1 else front
+        return self._fronts[spec["name"]]
+
+    def _liner_for(self, spec):
+        """The liner sheet behind the reels, as much of it as the window shows, lit from above."""
+        area = self.windows[2]
+        out = pygame.Surface(area.size)
+        middle = self._s(264)
+        for y in range(area.h):
+            k = 1.08 - 0.25 * abs(area.y + y - middle) / self._s(160)
+            out.fill(tuple(min(255, int(c * k)) for c in spec["liner"]), (0, y, area.w, 1))
+        return out
+
+    def _load_turning(self, folder, name, size):
+        return pygame.transform.smoothscale(ready(pygame.image.load(str(self._folder / folder / f"{name}.png"))), (self._s(size),) * 2)
 
     def _s(self, v):
         return int(round(v * self.k))
@@ -80,14 +162,23 @@ class Cassette:
         return pygame.Rect(self._s(x), self._s(y), self._s(w), self._s(h))
 
     def _layers(self, look):
-        """The shape, wear and shadow pictures for one label, loaded when first needed."""
+        """The shape, wear and shadow pictures for one label, loaded when first needed. A shell whose window is
+        not the standard one has its own shape and shadow, and its own wear round the window."""
         if look not in self._labels:
             if len(self._labels) > 2:
                 self._labels.clear()
             stage, n, flip = look
+            window = self._spec["window"] if self._spec else "standard"
+            own = self._folder / f"labels-{window}"
             out = []
             for name in ("shape", "wear", "under"):
-                img = ready(pygame.image.load(str(self._folder / "labels" / f"{name}{stage}{n}.png")))
+                folder = self._folder / "labels" if window == "standard" or name == "wear" else own
+                img = ready(pygame.image.load(str(folder / f"{name}{stage}{n}.png")))
+                if name == "wear" and window != "standard":
+                    patch = ready(pygame.image.load(str(own / f"{name}{stage}{n}.png")))
+                    x, y, w, h = self._info["patches"][window]
+                    img.fill((0, 0, 0, 0), (x, y, w, h))
+                    img.blit(patch, (x, y), special_flags=pygame.BLEND_RGBA_ADD)  # in place of what was there
                 img = pygame.transform.smoothscale(img, self.face)
                 out.append(pygame.transform.flip(img, flip, False) if flip else img)
             self._labels[look] = out
@@ -97,8 +188,16 @@ class Cassette:
         """Stick a worn paper label on a fresh copy of the shell.
 
         cover is a picture the size of self.face, or None for a plain printed label.
-        The older the music, the more worn the label. A liked song has a heart stuck on it.
+        The older the music, the more worn the label. A liked song has a heart stuck on it. A shell that came with
+        only a paper strip has the song written on that instead, unless the sticker is the big label.
         """
+        if self._spec and self._spec["label"] == "strip" and self.sticker != "big":
+            front = self._shell.copy()
+            self._strip(front, title, sub, fit)
+            self._liked(front, liked)
+            self.front = front
+            self._spun = {}
+            return
         shape, wear, under = self._layers(look_for(look_key or title, stage_for(year, time.localtime().tm_year)))
         paper = pygame.Surface(self.face, pygame.SRCALPHA)
         paper.fill(CREAM)
@@ -118,12 +217,48 @@ class Cassette:
         at = (self._s(PLATE_AT[0]), self._s(PLATE_AT[1]))
         front.blit(under, at)
         front.blit(paper, at)
-        if liked:
-            sticker = self._sticker()
-            middle = (at[0] + self._s(STICKER_AT[0]), at[1] + self._s(STICKER_AT[1]))
-            front.blit(sticker, sticker.get_rect(center=middle))
+        self._liked(front, liked)
         self.front = front
         self._spun = {}
+
+    def _liked(self, front, liked):
+        if liked:
+            sticker = self._sticker()
+            middle = (self._s(PLATE_AT[0] + STICKER_AT[0]), self._s(PLATE_AT[1] + STICKER_AT[1]))
+            front.blit(sticker, sticker.get_rect(center=middle))
+
+    def _strip(self, front, title, sub, fit):
+        """The paper strip that came in the box, with the song written on it in pen, stuck on a little crooked."""
+        if self._strip_art is None:
+            folder = self._folder / "shells"
+            self._strip_art = (ready(pygame.image.load(str(folder / "strip.png"))), ready(pygame.image.load(str(folder / "strip-shade.png"))))
+        paper, shade = self._strip_art
+        paper = paper.copy()
+        w, h = paper.get_size()
+        artist = sub.split(",")[0].strip() if sub else ""
+        text, room = f"{title}  -  {artist}" if artist else title, w - 60
+        for size in (34, 30, 26):  # written smaller to fit, as you would by hand, then cut short
+            pen = self._pen(size)
+            if pen.size(text)[0] <= room:
+                break
+        words = pen.render(fit(pen, text, room), True, PEN)
+        paper.blit(words, (48, (h - words.get_height()) // 2 - 2))
+        paper = pygame.transform.rotozoom(paper, -0.6, 1)
+        x0, y0, x1, y1 = self._info["strip"]
+        if self.k != 1:
+            paper = pygame.transform.smoothscale(paper, (self._s(paper.get_width()), self._s(paper.get_height())))
+            shade = pygame.transform.smoothscale(shade, (self._s(shade.get_width()), self._s(shade.get_height())))
+        centre = (self._s((x0 + x1) / 2), self._s((y0 + y1) / 2))
+        front.blit(shade, shade.get_rect(center=(centre[0] + 2, centre[1] + 3)))
+        front.blit(paper, paper.get_rect(center=centre))
+
+    def _pen(self, size):
+        if size not in self._pens:
+            try:
+                self._pens[size] = pygame.font.Font(str(self._folder / "fonts" / "Caveat.ttf"), size)
+            except (OSError, pygame.error):
+                self._pens[size] = pygame.font.Font(None, size)
+        return self._pens[size]
 
     def _sticker(self):
         """A chunky heart cut out with a white edge, stuck on a bit crooked."""
@@ -184,7 +319,7 @@ class Cassette:
                 self._shown[i] = frame
                 out.append(screen.blit(self._spinning(i, frame), self.windows[i].move(at)))
         left, right = (self._step(r) for r in roll_sizes(progress))
-        if self._shown[2] != (left, right):
+        if len(self.windows) > 2 and self._shown[2] != (left, right):
             self._shown[2] = (left, right)
             out.append(screen.blit(self._tape(left, right), self.windows[2].move(at)))
         return out
@@ -194,8 +329,12 @@ class Cassette:
         if (i, frame) not in self._spun:
             area = self.windows[i]
             picture = ready(pygame.Surface(area.size), alpha=False)
-            picture.fill((14, 14, 15))
-            for part in ("sprocket", "spool"):  # the deck's own, inside the tape's
+            if self._behind:  # the deck shows through the hole
+                deck, at = self._behind
+                picture.blit(deck, (0, 0), area.move(at))
+            else:
+                picture.fill((14, 14, 15))
+            for part in ("sprocket", self._hub):  # the deck's own, inside the tape's
                 wheel = self._wheel(part, frame)
                 picture.blit(wheel, wheel.get_rect(center=(self._s(REELS[i][0]) - area.x, self._s(REELS[i][1]) - area.y)))
             picture.blit(self.front, (0, 0), area)
@@ -210,8 +349,9 @@ class Cassette:
             picture = pygame.Surface((n, n), pygame.SRCALPHA)
             turned = pygame.transform.rotozoom(flat, frame * 360 / FRAMES, 1)
             picture.blit(turned, turned.get_rect(center=(n // 2, n // 2)))
-            light = self._parts["light"]
-            picture.blit(light, light.get_rect(center=(n // 2, n // 2)), special_flags=pygame.BLEND_RGB_MULT)
+            if part in ("spool", "sprocket"):  # drawn parts; the photo hubs have the photo's own soft light
+                light = self._parts["light"]
+                picture.blit(light, light.get_rect(center=(n // 2, n // 2)), special_flags=pygame.BLEND_RGB_MULT)
             self._turned[part, frame] = picture
         return self._turned[part, frame]
 
@@ -222,10 +362,11 @@ class Cassette:
         """The tape by itself, with holes where the sprockets go."""
         out = pygame.Surface(self.size, pygame.SRCALPHA)
         for i, (cx, cy) in enumerate(REELS):
-            spool = self._wheel("spool", self._frame(i))
+            spool = self._wheel(self._hub, self._frame(i))
             out.blit(spool, spool.get_rect(center=(self._s(cx), self._s(cy))))
         out.blit(self.front, (0, 0))
-        out.blit(self._tape(*(self._step(r) for r in roll_sizes(progress))), self.windows[2])
+        if len(self.windows) > 2:
+            out.blit(self._tape(*(self._step(r) for r in roll_sizes(progress))), self.windows[2])
         return out
 
     def sprockets(self, seek=0):
@@ -235,7 +376,10 @@ class Cassette:
     def _tape(self, left, right):
         area = self.windows[2]
         picture = pygame.Surface(area.size)
-        picture.fill((70, 64, 62))
+        if self._liner is not None:
+            picture.blit(self._liner, (0, 0))
+        else:
+            picture.fill((70, 64, 62))
         for size, (cx, cy) in zip((left, right), REELS):
             roll = self._roll(size)
             half = roll.get_width() // 2

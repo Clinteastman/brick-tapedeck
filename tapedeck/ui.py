@@ -90,7 +90,7 @@ class UI:
         self.dots, self.icon = DotTape(), IconTape()
         self.cassette = Cassette(art, SCALE)
         self.covers = Covers(lambda: app.config["server"], self.cassette.face, app.picture)
-        self.eject = Eject(art)
+        self.eject = Eject(art, app.deck_light)
         self._was = app.screen
         self._pressed = 0
         self._old = self._new = None  # the pictures a fade goes between
@@ -381,7 +381,7 @@ class UI:
     def _signature(self, now):
         a, d = self.app, self.app.deck
         menu = a.menu and (a.menu.title, a.menu.cursor, tuple(words for words, _, _ in a.menu.rows))
-        look = (self.look.name, self.look.preset.name, self.look.dimmer, a.tape)
+        look = (self.look.name, self.look.preset.name, self.look.dimmer, a.tape, a.shell, a.sticker, a.deck_light, self.eject.ready)
         base = (menu, a.screen, a.client.state, a.client.refused, d.toast, d.confirm and d.confirm.text, self._local_text(), look)
         if a.screen == DECK:
             n = d.now()
@@ -465,10 +465,17 @@ class UI:
         elif self.app.tape == "icon":
             self.icon.draw(self.p, title, artist, album, liked, cover)
         else:
-            label = (title, artist, album, year, cover, liked)
-            if label != self._label:
+            a = self.app
+            self.eject.use(a.deck_light)
+            deck = self.eject.deck
+            self.cassette.behind(deck, TAPE_AT)
+            shell = a.shell_for("|".join(str(x or "") for x in (title, artist, album)))
+            label = (shell, a.sticker, title, artist, album, year, cover, liked)
+            if self.cassette.use(shell, a.sticker) or label != self._label:
                 self._label = label
                 self.cassette.set_label(*self._label_args(title, sub, cover), album or title, year, liked)
+            if deck is not None:  # the deck's well round the tape, and through its holes
+                self.screen.blit(deck, (0, 0))
             self.cassette.draw(self.screen, TAPE_AT, progress)
 
     def _label_args(self, title, sub, cover):

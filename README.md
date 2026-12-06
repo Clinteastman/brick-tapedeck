@@ -18,6 +18,8 @@ On the Brick, with the LEDs following the artwork:
 - Three screen looks shared with our other Brick apps: plain, an 80s hi-fi VFD and a blue
   dot-matrix, each with its own colours and a dimmer. The tape can be the real one, made of
   dots, or a small icon with the cover (Options, Display).
+- Pick the tape's shell, or Random for one per song. Some came with only a paper strip, and the
+  song is written on it by hand. The deck's well can be dark or lit (Options, Display).
 - The LEDs take the artwork's colour and turn round the sticks like the reels.
 - A queue you can see and change: play next, add, move and remove, or go back to what has played.
 - Carries on with similar music when the queue ends, if you like (Options, Keep playing).
@@ -150,11 +152,15 @@ python -m pytest
 `tools/deploy.sh` copies it to a Brick over ssh. Set `BRICK_SSH` to your ssh command. Set up an
 ssh key first, or it asks for the password several times.
 `tools/package.py` makes the zip for a release.
-`tools/make_labels.py` draws the worn labels, `tools/make_deck.py` the deck and its moving parts, and `tools/shots.py` makes the pictures.
+`tools/make_labels.py` draws the worn labels, `tools/make_deck.py` the spools, and `tools/shots.py` makes the pictures.
+`tools/make_shells.py` bakes the deck, its sprocket and the tape shells from the image model's pictures; run it after
+`tools/make_deck.py`, which still draws a deck and sprocket of its own.
 
 ## Licence and thanks
 
 The code is under the [MIT licence](LICENSE). The three cassette pictures in `art/sideb`
 are by CharlexH, from [SideB](https://github.com/CharlexH/SideB), under the
-[Apache License 2.0](LICENSE-APACHE.txt). See [NOTICE](NOTICE). Tape Deck is not connected
+[Apache License 2.0](LICENSE-APACHE.txt). The deck and the tape shells were made with Google's
+Gemini image model from our own drawings, and the handwriting is the Caveat font (SIL Open Font
+License). See [NOTICE](NOTICE). Tape Deck is not connected
 with SideB, TrimUI, KNULLI, Spotify, Cloudflare or Music Assistant.
