@@ -234,14 +234,20 @@ class UI:
             whole, shaped = [], []
         else:
             whole, shaped = self._true_colours()
-        wanted = [(t, False) for r in whole for t in tiles(r)] + [(t, True) for r in shaped for t in tiles(r)]
+        size = 128 if screen is not None else 4096  # squares on the GPU (each its own texture), else one a rect
+        wanted = [(t, False) for r in whole for t in tiles(r, size)] + [(t, True) for r in shaped for t in tiles(r, size)]
         light = round(255 * self.look.light)
         old = {(tuple(r), see): surf for r, see, surf in self._tops}
         tops = []
         for rect, see in wanted:
             surf = old.pop((tuple(rect), see), None)
             if surf is None:
-                surf = pygame.Surface(rect.size, pygame.SRCALPHA, 32)
+                if screen is not None:
+                    surf = pygame.Surface(rect.size, pygame.SRCALPHA, 32)
+                else:  # a colour-keyed copy: much quicker to blit on the Brick's CPU than per-pixel alpha
+                    surf = pygame.Surface(rect.size, 0, painter.s)
+                    if see:
+                        surf.set_colorkey((0, 0, 0))
                 self._paint(surf, rect, rect, see, light)
             elif places is True:
                 self._paint(surf, rect, rect, see, light)
@@ -262,7 +268,8 @@ class UI:
 
     def _paint(self, surf, rect, part, see_through, light):
         """Copy the frame's pixels in part (inside rect, where surf goes) onto surf, dimmed to the light; black is
-        see-through if see_through (the tape's holes and corners show the look behind)."""
+        see-through if see_through (the tape's holes and corners show the look behind): clear on a surf with alpha,
+        its colour key on one without."""
         rgb = pygame.Surface(part.size, 0, 24)
         rgb.blit(self.screen, (0, 0), part)
         if light < 255:
