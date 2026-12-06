@@ -182,6 +182,7 @@ class DotMatrix(Look):
         self._size = (w, h)
 
     GRID = 2 * PITCH  # a partial finish works on 8 px cells: one glow pixel, 2 x 2 dots
+    REACH = 2 * PITCH  # and redoes the dots 2 dots round them (the glow's reach)
 
     def finish(self, s: pygame.Surface, changed=None) -> None:
         """The dots coloured, the glow and backlight, grown back by nearest pixels, the mask and the gaps. With

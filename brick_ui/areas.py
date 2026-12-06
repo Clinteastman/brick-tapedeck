@@ -6,6 +6,8 @@ Used by the looks' partial finish (look.finish(s, changed)) and by Screen's text
 
 from __future__ import annotations
 
+import zlib
+
 import pygame
 
 
@@ -40,6 +42,64 @@ def merge(rects, tight: bool = False) -> list[pygame.Rect]:
             if joined:
                 break
     return out
+
+
+def sums(s: pygame.Surface, band: int = 16) -> list:
+    """A checksum of each band of `band` rows of s (zlib.crc32 of its bytes, read in place). Kept from one frame
+    to the next, they show which bands changed while reading only the new frame (on the Brick reading memory is
+    the cost: one whole-frame blit is 3.7 ms)."""
+    pitch, h = s.get_pitch(), s.get_height()
+    buf = s.get_buffer()
+    m = memoryview(buf).cast("B")
+    try:
+        return [zlib.crc32(m[y * pitch:min(h, y + band) * pitch]) for y in range(0, h, band)]
+    finally:
+        m.release()
+        del buf
+
+
+def diff(a: pygame.Surface, b: pygame.Surface, band: int = 16, chunk: int = 64, bands=None) -> list[pygame.Rect]:
+    """Where two surfaces of the same size and layout differ: bands `band` rows tall, each cut down to the
+    columns (in steps of `chunk` px) that differ. Compared as bytes a band at a time (memcmp): about 0.2 ms for a
+    whole 1024 x 768 frame on a PC. bands: only these bands (by index) are compared, the others taken as the same
+    (from sums())."""
+    w, h = a.get_size()
+    pitch = a.get_pitch()
+    if b.get_size() != (w, h) or b.get_pitch() != pitch or a.get_bytesize() != b.get_bytesize():
+        return [a.get_rect()]
+    size = a.get_bytesize()
+    ba, bb = a.get_buffer(), b.get_buffer()
+    ma, mb = memoryview(ba).cast("B"), memoryview(bb).cast("B")
+    step = chunk * size  # bytes in a chunk
+    wide = w * size  # bytes of pixels in a row (the rest of the pitch is padding)
+    out = []
+    try:
+        for y0 in (range(0, h, band) if bands is None else [i * band for i in bands]):
+            y1 = min(h, y0 + band)
+            da, db = ma[y0 * pitch:y1 * pitch].tobytes(), mb[y0 * pitch:y1 * pitch].tobytes()
+            if da == db:
+                continue
+            lo, hi = wide, 0
+            for at in range(0, (y1 - y0) * pitch, pitch):
+                if da[at:at + wide] == db[at:at + wide]:
+                    continue
+                for c in range(0, min(lo, wide), step):
+                    if da[at + c:at + c + step] != db[at + c:at + c + step]:
+                        lo = c
+                        break
+                for c in range((wide - 1) // step * step, hi - 1, -step):
+                    if da[at + c:at + c + step] != db[at + c:at + c + step]:
+                        hi = min(wide, c + step)
+                        break
+            if hi <= lo:  # only the padding differs
+                continue
+            x0, x1 = lo // size, -(-hi // size)
+            out.append(pygame.Rect(x0, y0, x1 - x0, y1 - y0))
+    finally:
+        ma.release()
+        mb.release()
+        del ba, bb
+    return merge(out, tight=True)
 
 
 def _area(r: pygame.Rect) -> int:

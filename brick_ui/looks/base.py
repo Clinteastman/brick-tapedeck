@@ -120,6 +120,7 @@ class Look:
         self._raw = None  # the frame as drawn, kept once partial finishes start (finish(s, changed))
         self._layers_ok = False  # the look's kept layers match _raw, so a partial finish can use them
         self._partial = False  # finish() has been given changed rects: keep every layer up to date
+        self.redone = None  # the changed rects the last partial finish redid; None: it finished the whole frame
 
     @classmethod
     def find_preset(cls, name: str | None) -> Preset:
@@ -259,6 +260,19 @@ class Look:
     # ---- for looks that rewrite the frame (VFD, dot-matrix): partial finishes
 
     GRID = 0  # a partial finish works on cells this many px wide; 0: the look has no partial finish
+    REACH = 0  # how far past those cells a partial finish writes on the frame (its glow's reach), in px
+
+    def written(self, bounds: pygame.Rect) -> list | None:
+        """Where the last finish() wrote on the frame: rects (none for plain, which leaves the frame as drawn),
+        or None for all of it. Used to put things on top back only where the look wrote over them."""
+        if type(self).finish is Look.finish:
+            return []
+        if self.redone is None:
+            return None
+        from .. import areas
+
+        return areas.merge((areas.grown(areas.aligned(r, self.GRID, bounds), self.REACH, bounds)
+                            for r in self.redone), tight=True)
 
     def start(self, s: pygame.Surface, changed) -> list | None:
         """The first step of finish(s, changed) for a look that rewrites the frame. Keeps the frame as drawn (only
@@ -266,6 +280,7 @@ class Look:
         (then s holds the whole frame as drawn)."""
         from .. import areas
 
+        self.redone = None
         if changed is None:
             if not self._partial:
                 self._raw = None  # no partial frames: nothing kept, a whole frame costs what it did
@@ -290,7 +305,16 @@ class Look:
         if not self._layers_ok or not self.GRID or w % self.GRID or h % self.GRID:
             s.blit(self._raw, (0, 0))  # what is outside the rects was finished: back to as drawn
             return None
+        self.redone = rects
         return rects
+
+    def can_redo(self, size) -> bool:
+        """True when finish(s, changed) on a frame of this size will redo only what the rects affect (each lined
+        up on GRID and grown by REACH), not the whole frame: the look has a partial finish and its kept layers are
+        up to date."""
+        w, h = size
+        return (bool(self.GRID) and self._layers_ok and self._raw is not None and self._raw.get_size() == (w, h)
+                and not w % self.GRID and not h % self.GRID)
 
     def raw(self) -> pygame.Surface | None:
         """The frame as last drawn, kept by a look that rewrites the frame (None for plain, or before the first
