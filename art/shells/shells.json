@@ -7,7 +7,6 @@
    "window": "standard",
    "label": "art",
    "tape": "brown",
-   "hub": "white",
    "liner": [
     58,
     58,
@@ -21,7 +20,6 @@
    "window": "standard",
    "label": "art",
    "tape": "brown",
-   "hub": "white",
    "liner": [
     58,
     58,
@@ -35,7 +33,6 @@
    "window": "standard",
    "label": "art",
    "tape": "brown",
-   "hub": "white",
    "liner": [
     58,
     58,
@@ -49,7 +46,6 @@
    "window": "standard",
    "label": "art",
    "tape": "brown",
-   "hub": "white",
    "liner": [
     58,
     58,
@@ -63,7 +59,6 @@
    "window": "standard",
    "label": "strip",
    "tape": "brown",
-   "hub": "white",
    "liner": [
     58,
     58,
@@ -77,7 +72,6 @@
    "window": "holes",
    "label": "strip",
    "tape": "black",
-   "hub": "white",
    "liner": [
     58,
     58,
@@ -91,7 +85,6 @@
    "window": "standard",
    "label": "art",
    "tape": "brown",
-   "hub": "white",
    "liner": [
     150,
     152,
@@ -105,7 +98,6 @@
    "window": "standard",
    "label": "art",
    "tape": "brown",
-   "hub": "white",
    "liner": [
     58,
     58,
@@ -119,35 +111,6 @@
    "window": "standard",
    "label": "art",
    "tape": "brown",
-   "hub": "white",
-   "liner": [
-    196,
-    194,
-    188
-   ]
-  },
-  {
-   "name": "white-small",
-   "file": "12-white-small",
-   "caption": "White, small window",
-   "window": "slit",
-   "label": "art",
-   "tape": "brown",
-   "hub": "white",
-   "liner": [
-    196,
-    194,
-    188
-   ]
-  },
-  {
-   "name": "ceramic",
-   "file": "13-ceramic",
-   "caption": "White ceramic",
-   "window": "slit",
-   "label": "strip",
-   "tape": "black",
-   "hub": "white",
    "liner": [
     196,
     194,
@@ -161,7 +124,6 @@
    "window": "standard",
    "label": "art",
    "tape": "brown",
-   "hub": "white",
    "liner": [
     58,
     58,
@@ -176,12 +138,6 @@
    236,
    124
   ],
-  "slit": [
-   440,
-   254,
-   112,
-   20
-  ],
   "holes": null
  },
  "strip": [
@@ -191,12 +147,6 @@
   116
  ],
  "patches": {
-  "slit": [
-   298,
-   84,
-   294,
-   249
-  ],
   "holes": [
    298,
    84,

@@ -8,13 +8,12 @@ folder package/SideB.pak/resources. The picture files are unchanged. The app
 scales and layers them when it draws.
 
 The worn labels in art/labels are our own, made by tools/make_labels.py, and so are
-the spools and their light in art/deck, made by tools/make_deck.py.
+the spools, sprockets and their light in art/deck, made by tools/make_deck.py.
 
-The deck (art/deck/deck.jpg and deck-lit.jpg), its sprocket (art/deck/sprocket.png)
-and the tape shells, hubs and tape packs in art/shells were made with Google's Gemini
-image model, from our own drawings and prompts, and then cut and baked for the app by
-tools/make_shells.py. So were the shapes of the labels in art/labels-slit and
-art/labels-holes, which tools/make_labels.py cuts for those shells. Google claims no
+The deck (art/deck/deck.jpg) and the tape shells and tape packs in art/shells were
+made with Google's Gemini image model, from our own drawings and prompts, and then cut
+and baked for the app by tools/make_shells.py. So was the shape of the labels in
+art/labels-holes, which tools/make_labels.py cuts for that shell. Google claims no
 ownership of them. As far as any copyright exists in them, they are offered under the
 same MIT licence as the rest of Tape Deck.
 

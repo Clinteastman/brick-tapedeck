@@ -35,7 +35,6 @@ SHELLS = kinds(ART)  # the SHELL option: the shells there are, and Random, a she
 SHELL_CHOICES = {**SHELLS, "random": "Random"}
 SHELL_FIRST = "black-label"  # a plain cheap tape with a big paper label, as most were
 STICKERS = {"own": "Its own", "big": "Big cover art"}  # each shell's own label, or the big cover-art one on all
-LIGHTS = {"dark": "Dark", "lit": "Lit"}  # the deck's well: dark, or lit from a lamp above
 LIKE = ("Like", None, False)
 TRIAL = 20.0
 
@@ -545,22 +544,16 @@ class App:
         chosen = self.state.get("sticker")
         return chosen if chosen in STICKERS else "own"
 
-    @property
-    def deck_light(self):
-        chosen = self.state.get("light")
-        return chosen if chosen in LIGHTS else "dark"
-
     def display_rows(self):
-        """The Display screen: brick-ui's LOOK, COLOUR and DIMMER, then this app's TAPE, SHELL, STICKER, LIGHT and
-        Moving tape."""
+        """The Display screen: brick-ui's LOOK, COLOUR and DIMMER, then this app's TAPE, SHELL, STICKER and Moving
+        tape."""
         shared = settings.rows(self.display)
         return [
             *shared[:3],
             ("TAPE", TAPES[self.tape], "The tape: real, made of dots, or an icon and the cover"),
             ("SHELL", SHELL_CHOICES[self.shell], "The real tape's shell. Random: one for each song"),
             ("STICKER", STICKERS[self.sticker], "Each shell's own label, or the big cover-art label on all"),
-            ("LIGHT", LIGHTS[self.deck_light], "The deck's well: dark, or lit from a lamp above"),
-            ("Moving tape", "On" if self.tape_moves else "Off", "It comes out of the deck, and goes back in"),
+            ("Moving tape", "On" if self.tape_moves else "Off", "New song: old tape out, new one in"),
             *shared[3:],
         ]
 
@@ -574,10 +567,10 @@ class App:
             self.show(OPTIONS)
         elif button not in ("a", "left", "right"):
             return
-        elif name in ("TAPE", "SHELL", "STICKER", "LIGHT"):
+        elif name in ("TAPE", "SHELL", "STICKER"):
             key, choices, now = {
                 "TAPE": ("tape", TAPES, self.tape), "SHELL": ("shell", SHELL_CHOICES, self.shell),
-                "STICKER": ("sticker", STICKERS, self.sticker), "LIGHT": ("light", LIGHTS, self.deck_light),
+                "STICKER": ("sticker", STICKERS, self.sticker),
             }[name]
             names = list(choices)
             step = -1 if button == "left" else 1

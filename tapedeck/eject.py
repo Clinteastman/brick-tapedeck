@@ -24,6 +24,7 @@ SPRUNG = 34  # how far it pops up
 DROP, LAY, PRESS = 0.42, 0.40, 0.20  # going in: down, back, and a push onto the sprockets
 STEEP = 1.7  # held more on edge as it goes in
 FADE = 0.24  # between the deck and the lists
+FAST = 1.6  # how much quicker it goes for a new song
 SEEK = 40  # degrees the sprockets turn to find their place
 CLEAR = 700  # how far it has to go to be out of sight
 AREA = pygame.Rect(0, 0, W, H)
@@ -70,35 +71,22 @@ def stance(kind, seconds):
     return None
 
 
-DECKS = {"dark": "deck.jpg", "lit": "deck-lit.jpg"}  # the LIGHT option: the deck's well dark, or lit
-
-
 class Eject:
-    def __init__(self, art, light="dark"):
-        self._art = art
+    def __init__(self, art):
         self._loaded = self._deck = None
         self._shade = shade()
         self.kind = None
         self._began = 0.0
         self._tape = self._front = None
-        self._name = DECKS.get(light, DECKS["dark"])
+        self._speed = 1.0
         # read off the card ahead of time, as it is slow
-        threading.Thread(target=self._load, args=(self._name,), daemon=True).start()
+        threading.Thread(target=self._load, args=(art / "deck" / "deck.jpg",), daemon=True).start()
 
-    def _load(self, name):
+    def _load(self, path):
         try:
-            self._loaded = (name, pygame.image.load(str(self._art / "deck" / name)))
+            self._loaded = pygame.image.load(str(path))
         except (OSError, pygame.error):
             pass  # then there is nothing to show, and the tape just goes
-
-    def use(self, light):
-        """The deck for the LIGHT option. A change loads the other picture there and then."""
-        name = DECKS.get(light, DECKS["dark"])
-        if name != self._name:
-            self._name, self._loaded = name, None
-            self._load(name)
-            self._deck = None
-            self.prepare()
 
     @property
     def ready(self):
@@ -112,23 +100,19 @@ class Eject:
 
     def prepare(self):
         """Get the picture into the screen's own form, so that starting is quick."""
-        loaded = self._loaded
-        if loaded:
-            name, picture = loaded
-            self._loaded = None
-            if name == self._name:  # not one read before LIGHT was changed
-                self._deck = ready(picture, alpha=False)
+        if self._loaded:
+            self._deck, self._loaded = ready(self._loaded, alpha=False), None
 
-    def start(self, kind, now):
+    def start(self, kind, now, speed=1.0):
         if self.ready:
-            self.kind, self._began, self._front = kind, now, None
+            self.kind, self._began, self._front, self._speed = kind, now, None, speed
 
     def stop(self):
         self.kind = self._tape = self._front = None
 
     def step(self, screen, now, cassette, progress):
         """Draw where it has got to. Returns the place drawn, or None when it is over."""
-        at = stance(self.kind, now - self._began)
+        at = stance(self.kind, (now - self._began) * self._speed)
         if at is None:
             self.stop()
             return None

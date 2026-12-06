@@ -47,7 +47,7 @@ def test_the_look_is_kept_with_the_app_and_not_in_the_home_folder(rig):
 
 def test_the_display_rows_change_the_look_the_tape_and_the_dimmer(rig):
     open_display(rig)
-    assert [r[0] for r in rig.app.display_rows()] == ["LOOK", "COLOUR", "DIMMER", "TAPE", "SHELL", "STICKER", "LIGHT", "Moving tape", "This app only"]
+    assert [r[0] for r in rig.app.display_rows()] == ["LOOK", "COLOUR", "DIMMER", "TAPE", "SHELL", "STICKER", "Moving tape", "This app only"]
     to_row(rig, "LOOK")
     rig.press("right")
     assert rig.app.look.name == looks.READY[1]

@@ -1,7 +1,7 @@
 """The moving cassette. The original tape's pictures come from SideB (Apache-2.0), see NOTICE.
 
-The other shells, their hubs and packs, the deck and its sprocket are photo-real pictures baked by
-tools/make_shells.py (see NOTICE). The worn paper labels in art/labels are our own, made by tools/make_labels.py.
+The other shells, their tape packs and the deck are photo-real pictures baked by tools/make_shells.py (see
+NOTICE). Every shell has the original's reels. The worn paper labels in art/labels are our own, made by tools/make_labels.py.
 """
 
 import json
@@ -79,7 +79,7 @@ class Cassette:
         load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
         self._sideb_roll = self._roll_art = load("taperoll")
         turning = lambda n, size: pygame.transform.smoothscale(ready(pygame.image.load(str(art / "deck" / f"{n}.png"))), (self._s(size),) * 2)  # noqa: E731
-        self._parts = {"spool": turning("spool", 120), "sprocket": turning("sprocket", 84), "light": turning("light", 120)}
+        self._parts = {"spool": turning("spool", 120), "sprocket": turning("sprocket", 72), "light": turning("light", 120)}
         self._turned = {}
         self._rolls = {}
         self._labels = {}
@@ -104,15 +104,12 @@ class Cassette:
         self.shell, self.sticker = shell, sticker
         spec = self._spec = self._specs.get(shell)
         if spec is None:
-            self._shell, self._hub, self._liner = self._original, "spool", None
+            self._shell, self._liner = self._original, None
             self._roll_art = self._sideb_roll
             hole, window = HOLE, WINDOW
         else:
             self._shell = self._front_of(spec)
-            self._hub = "hub-" + spec["hub"]
-            if self._hub not in self._parts:
-                self._parts[self._hub] = self._load_turning("shells", self._hub, PHOTO_HOLE * 2 + 4)
-            self._roll_art = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['hub']}-{spec['tape']}.png")))
+            self._roll_art = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['tape']}.png")))
             hole, window = PHOTO_HOLE, self._info["windows"].get(spec["window"])
         self.windows = [self._rect(cx - hole, cy - hole, hole * 2, hole * 2) for cx, cy in REELS]
         self._liner = None
@@ -151,9 +148,6 @@ class Cassette:
             k = 1.08 - 0.25 * abs(area.y + y - middle) / self._s(160)
             out.fill(tuple(min(255, int(c * k)) for c in spec["liner"]), (0, y, area.w, 1))
         return out
-
-    def _load_turning(self, folder, name, size):
-        return pygame.transform.smoothscale(ready(pygame.image.load(str(self._folder / folder / f"{name}.png"))), (self._s(size),) * 2)
 
     def _s(self, v):
         return int(round(v * self.k))
@@ -334,7 +328,7 @@ class Cassette:
                 picture.blit(deck, (0, 0), area.move(at))
             else:
                 picture.fill((14, 14, 15))
-            for part in ("sprocket", self._hub):  # the deck's own, inside the tape's
+            for part in ("sprocket", "spool"):  # the deck's own, inside the tape's
                 wheel = self._wheel(part, frame)
                 picture.blit(wheel, wheel.get_rect(center=(self._s(REELS[i][0]) - area.x, self._s(REELS[i][1]) - area.y)))
             picture.blit(self.front, (0, 0), area)
@@ -350,9 +344,8 @@ class Cassette:
             picture = pygame.Surface((n, n), pygame.SRCALPHA)
             turned = pygame.transform.rotozoom(flat, frame * 360 / FRAMES, 1)
             picture.blit(turned, turned.get_rect(center=(n // 2, n // 2)))
-            if part in ("spool", "sprocket"):  # drawn parts; the photo hubs have the photo's own soft light
-                light = self._parts["light"]
-                picture.blit(light, light.get_rect(center=(n // 2, n // 2)), special_flags=pygame.BLEND_RGB_MULT)
+            light = self._parts["light"]
+            picture.blit(light, light.get_rect(center=(n // 2, n // 2)), special_flags=pygame.BLEND_RGB_MULT)
             self._turned[part, frame] = picture
         return self._turned[part, frame]
 
@@ -363,7 +356,7 @@ class Cassette:
         """The tape by itself, with holes where the sprockets go."""
         out = pygame.Surface(self.size, pygame.SRCALPHA)
         for i, (cx, cy) in enumerate(REELS):
-            spool = self._wheel(self._hub, self._frame(i))
+            spool = self._wheel("spool", self._frame(i))
             out.blit(spool, spool.get_rect(center=(self._s(cx), self._s(cy))))
         out.blit(self.front, (0, 0))
         if len(self.windows) > 2:

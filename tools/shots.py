@@ -14,7 +14,7 @@ import pygame  # noqa: E402
 
 from brick_ui import looks  # noqa: E402
 from fakeserver.fake_ma import TOKEN, FakeMA  # noqa: E402
-from tapedeck.app import LIGHTS, SHELLS, TAPES, App  # noqa: E402
+from tapedeck.app import SHELLS, TAPES, App  # noqa: E402
 from tapedeck.client import Client  # noqa: E402
 from tapedeck.config import Config, State  # noqa: E402
 from tapedeck.extras import Extras  # noqa: E402
@@ -205,7 +205,7 @@ def every_look(out):
 
 
 def every_shell(out):
-    """The playing screen with each SHELL, the deck dark and lit, and the strip shells with the big label too."""
+    """The playing screen with each SHELL, and the strip shells with the big label too."""
     out.mkdir(exist_ok=True)
     pygame.display.init()
     pygame.font.init()
@@ -216,14 +216,11 @@ def every_shell(out):
     s.run(4)
     for n, shell in enumerate(SHELLS):
         s.app.state.set("shell", shell)
-        for light in LIGHTS:
-            s.app.state.set("light", light)
-            s.shot(f"shells/{n:02d}-{shell}-{light}", 0.6)
+        s.shot(f"shells/{n:02d}-{shell}", 0.6)
         if s.ui.cassette._spec and s.ui.cassette._spec["label"] == "strip":
             s.app.state.set("sticker", "big")
             s.shot(f"shells/{n:02d}-{shell}-big-label", 0.6)
             s.app.state.set("sticker", "own")
-    s.app.state.set("light", "dark")
     s.app.show("display")
     s.shot("shells/display-screen")
     s.close()

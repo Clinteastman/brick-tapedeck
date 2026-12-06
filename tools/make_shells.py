@@ -7,19 +7,16 @@ holds the mock-up scripts and the image model's pictures (see its shells/README.
 out of the app: this writes only what the app draws.
 
 Writes:
-  art/deck/deck.jpg, deck-lit.jpg   the deck well, dark and lit (the LIGHT option)
-  art/deck/sprocket.png             the deck's reel spindle, a photo cut out, turned by the app
+  art/deck/deck.jpg                 the deck well, cut to the shape every tape covers, pure black outside it
   art/shells/NN-name.jpg, -mask.png each solid shell's front: colour, and its alpha as white with alpha
-  art/shells/hub-*.png              the hubs, cut out of photos, turned by the app
-  art/shells/pack-*.png             a full tape pack in each hub's rings and tape colour, scaled down by the app
+  art/shells/pack-*.png             a full tape pack in each tape colour, scaled down by the app
   art/shells/strip.png, -shade.png  the blank paper strip for shells that came with one; the app writes on it
-  art/labels-<window>/              the worn labels cut for a slit window or none: shape and under whole, and
+  art/labels-<window>/              the worn labels cut for no window: shape and under whole, and
                                     only the part of wear that differs from art/labels (the rest is the same)
   art/shells/shells.json            what each shell is: window, label, tape, hub, liner, strip, and the patch boxes
 """
 
 import json
-import math
 import os
 import shutil
 import sys
@@ -42,15 +39,12 @@ SOLID = [
     ("grey", "Grey", "standard", "art"),
     ("slate", "Slate", "standard", "art"),
     ("white", "Off-white", "standard", "art"),
-    ("white-small", "White, small window", "slit", "art"),
-    ("ceramic", "White ceramic", "slit", "strip"),
     ("red", "Red", "standard", "art"),
 ]
-WINDOW_RECTS = {"standard": (380, 203, 236, 124), "slit": (440, 254, 112, 20), "holes": None}
-SPROCKET_R = 42  # big enough to read as the reel's middle, as 1.2.0's did
+WINDOW_RECTS = {"standard": (380, 203, 236, 124), "holes": None}  # no small windows: Chris, 6 Dec 2026
 DARK = {"black-label", "black-matte", "black-ribbed", "black", "black-hi", "navy", "slate"}
-LIFT = 24  # how far the dark shells' shadows come up, at black (none at white): toward 1.2.0's tone
-EDGE = 40  # columns at each side of the deck matched, darker side kept, so its rims are even
+LIFT = 27  # how far the dark shells' shadows come up, at black (none at white): their body to 1.2.0's tone
+TAPE_AT = (16, 10)  # where the tape sits on the deck picture
 
 
 def main(concepts):
@@ -69,31 +63,10 @@ def main(concepts):
     shells_out = ART / "shells"
     shells_out.mkdir(exist_ok=True)
 
-    # the deck, dark and lit, as chosen
-    for src, out in (("deck-ab.jpg", "deck.jpg"), ("deck-ab-lit.jpg", "deck-lit.jpg")):
-        even_edges(np, Image, concepts / "deck" / src, ART / "deck" / out)
-
-    # the sprocket: the photo cut out at the app's size, with no light of its own (the app adds one that stays still)
-    sp = D.PhotoSprocket(concepts / "deck" / "photos" / "sprocket-2.jpg")
-    save_rgba(cut_round(np, P, sp.src, sp.cx, sp.cy, SPROCKET_R / sp.reach, SPROCKET_R,
-                        lambda rgb, r: np.clip((rgb.mean(2) - 22) / 28, 0, 1) * np.clip(SPROCKET_R + 0.5 - r, 0, 1)),
-              ART / "deck" / "sprocket.png", Image)
-
-    # hubs and packs: pale hubs only, as 1.2.0 had (black ones vanished into black shells)
-    hubs = P.hubs()
-    for kind, hub in hubs.items():
-        if kind != "white":
-            continue
-        def hub_alpha(rgb, r, hub=hub):
-            a = np.clip(P.HUB_PX - r + 0.5, 0, 1)
-            hole = np.clip((rgb.min(2) - 218) / 18, 0, 1) * (r < P.HUB_PX * 0.62)
-            return a * (1 - hole)
-
-        save_rgba(cut_round(np, P, hub.src, hub.cx, hub.cy, hub.scale, P.HUB_PX + 2, hub_alpha),
-                  shells_out / f"hub-{kind}.png", Image)
-        for tape, colour in (("brown", M.BROWN), ("black", M.BLACK)):
-            surf = hub.pack(214, colour)
-            pygame.image.save(surf, str(shells_out / f"pack-{kind}-{tape}.png"))
+    # the packs seen through the window. The reels in the holes are the app's own (1.2.0's), on every shell
+    for tape, colour in (("brown", M.BROWN), ("black", M.BLACK)):
+        pygame.image.save(P.hubs()["white"].pack(214, colour), str(shells_out / f"pack-{tape}.png"))
+    covered = covered_by(np, pygame, ART / "sideb" / "tapeBase.png")  # the drawn tape covers the deck too
 
     # each solid shell's front, with its own printing if it came with a strip
     info = {"shells": [], "windows": WINDOW_RECTS, "strip": list(M.TOP_STRIP), "patches": {}}
@@ -114,10 +87,10 @@ def main(concepts):
         white = np.full(rgb.shape, 255, np.uint8)
         Image.fromarray(np.dstack([white, (alpha * 255).round().astype("uint8")]), "RGBA").save(
             shells_out / f"{stem}-mask.png", optimize=True)
+        covered &= covered_by(np, pygame, shells_out / f"{stem}-mask.png")
         info["shells"].append({
             "name": name, "file": stem, "caption": caption, "window": window, "label": label,
             "tape": "black" if extra.get("tape") == M.BLACK else "brown",
-            "hub": "white",
             "liner": list(material.get("liner", M.DARK_LINER)),
         })
         print(f"{stem}: shape fit {fit:.2f}")
@@ -125,40 +98,41 @@ def main(concepts):
     # the blank strip, aged, with its ruled lines and the side box, and its shade
     strip(np, pygame, M, shells_out)
 
+    # the deck, cut to what every tape covers: none of it shows beside a solid tape, and black is round it
+    cut_deck(np, Image, concepts / "deck" / "deck-ab.jpg", ART / "deck" / "deck.jpg", covered)
+
     # worn labels for the windows that are not the app's own
-    for window in ("slit", "holes"):
+    for window in ("holes",):
         info["patches"][window] = labels_for(np, Image, M, window)
 
     (shells_out / "shells.json").write_bytes((json.dumps(info, indent=1) + "\n").encode())
     total = sum(p.stat().st_size for p in shells_out.rglob("*")) + sum(
-        p.stat().st_size for w in ("slit", "holes") for p in (ART / f"labels-{w}").glob("*"))
+        p.stat().st_size for w in ("holes",) for p in (ART / f"labels-{w}").glob("*"))
     print("art/shells and the label sets:", total // 1024, "KB")
 
 
-def even_edges(np, Image, src, out):
-    """The deck picture with its brighter side edge toned down to the other side's, column by column, so the strip
-    either side of the tape matches (the right rim was lit, the left in shadow)."""
+def covered_by(np, pygame, path):
+    """Where a tape picture covers what is behind it: inside its outline, its holes and windows included. As a
+    bool array (rows, columns), the tape's size."""
+    picture = pygame.image.load(str(path))
+    w, h = picture.get_size()
+    open_ = pygame.mask.Mask((w + 2, h + 2), fill=True)  # a border of nothing round it, so outside is one piece
+    open_.erase(pygame.mask.from_surface(picture, 127), (1, 1))
+    outside = pygame.surfarray.array_alpha(open_.connected_component((0, 0)).to_surface(
+        setcolor=(0, 0, 0, 255), unsetcolor=(0, 0, 0, 0)))[1:-1, 1:-1] > 0
+    return ~outside.T
+
+
+def cut_deck(np, Image, src, out, covered):
+    """The deck picture with everything outside `covered` (at the tape's place) pure black, its edge softened a
+    pixel so it is not jagged while the tape is out."""
     a = np.asarray(Image.open(src).convert("RGB")).astype(np.float32)
-    light = a.mean(axis=(0, 2))
-    for i in range(EDGE):
-        left, right = i, a.shape[1] - 1 - i
-        k = (min(light[left], light[right]) + 1) / (np.array([light[left], light[right]]) + 1)
-        a[:, left] *= k[0]
-        a[:, right] *= k[1]
-    Image.fromarray(np.clip(a, 0, 255).round().astype("uint8")).save(out, quality=90)
-
-
-def cut_round(np, P, src, cx, cy, scale, radius, alpha):
-    """A round part of a photo, upright, as RGBA: radius px either side of the centre."""
-    s = radius
-    y, x = np.mgrid[-s:s, -s:s].astype(np.float32) + 0.5
-    rgb = P.sample(src, x / scale + cx, y / scale + cy)
-    r = np.hypot(x, y)
-    return np.dstack([np.clip(rgb, 0, 255), alpha(rgb, r) * 255])
-
-
-def save_rgba(arr, path, Image):
-    Image.fromarray(arr.round().astype("uint8"), "RGBA").save(path, optimize=True)
+    keep = np.zeros(a.shape[:2], np.float32)
+    h, w = covered.shape
+    keep[TAPE_AT[1]:TAPE_AT[1] + h, TAPE_AT[0]:TAPE_AT[0] + w] = covered
+    soft = sum(np.roll(np.roll(keep, dy, 0), dx, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9
+    soft = np.minimum(soft, keep)  # softened inwards only: nothing beyond what every tape covers
+    Image.fromarray(np.clip(a * soft[..., None], 0, 255).round().astype("uint8")).save(out, quality=90)
 
 
 def strip(np, pygame, M, out):

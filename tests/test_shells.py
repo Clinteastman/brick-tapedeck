@@ -1,4 +1,4 @@
-"""The tape shells (SHELL), their labels (STICKER) and the deck's LIGHT."""
+"""The tape shells (SHELL) and their labels (STICKER)."""
 
 import json
 from pathlib import Path
@@ -7,6 +7,7 @@ import pygame
 import pytest
 
 from tapedeck.cassette import ORIGINAL, PLATE_AT, REELS, Cassette, kinds
+from tapedeck.eject import AT as TAPE_AT
 from test_looks import gpu  # noqa: F401  (the GPU path, as on the Brick)
 
 ART = Path(__file__).parent.parent / "art"
@@ -40,13 +41,19 @@ def test_every_shell_has_its_pictures():
     shells = ART / "shells"
     for s in INFO["shells"]:
         assert (shells / f"{s['file']}.jpg").is_file() and (shells / f"{s['file']}-mask.png").is_file()
-        assert (shells / f"hub-{s['hub']}.png").is_file() and (shells / f"pack-{s['hub']}-{s['tape']}.png").is_file()
+        assert (shells / f"pack-{s['tape']}.png").is_file()
         assert s["window"] in INFO["windows"] and s["label"] in ("art", "strip")
-    for window in ("slit", "holes"):
+    for window in ("holes",):
         assert {p.name for p in (ART / f"labels-{window}").glob("*.png")} == {p.name for p in (ART / "labels").glob("*.png")}
     for name in ("strip.png", "strip-shade.png"):
         assert (shells / name).is_file()
-    assert (ART / "fonts" / "Caveat.ttf").is_file() and (ART / "deck" / "deck-lit.jpg").is_file()
+    assert (ART / "fonts" / "Caveat.ttf").is_file() and (ART / "deck" / "deck.jpg").is_file()
+
+
+def test_no_shell_has_a_small_window():
+    """Chris: no tiny windows. A shell has the full-size window, or none."""
+    assert set(INFO["windows"]) == {"standard", "holes"} and INFO["windows"]["standard"] == [380, 203, 236, 124]
+    assert {s["window"] for s in INFO["shells"]} <= {"standard", "holes"}
 
 
 def test_with_no_shells_there_is_just_the_original(tmp_path):
@@ -125,7 +132,7 @@ def test_the_deck_behind_the_tape_is_used_and_a_new_one_redraws_the_reels(tape):
     assert tape._spun  # the same deck again changes nothing
 
 
-@pytest.mark.parametrize("window", ["slit", "holes"])
+@pytest.mark.parametrize("window", ["holes"])
 def test_a_window_s_own_wear_is_the_usual_wear_outside_its_patch(tape, window):
     x, y, w, h = INFO["patches"][window]
     name = next(n for n, s in SPECS.items() if s["window"] == window)
@@ -157,17 +164,17 @@ def test_random_gives_each_song_its_own_shell_and_always_the_same_one(rig):
     picked = [rig.app.shell_for(s) for s in songs]
     assert picked == [rig.app.shell_for(s) for s in songs]
     assert set(picked) <= set(SHELLS) and len(set(picked)) > len(SHELLS) // 2
-    rig.app.state.set("shell", "ceramic")
-    assert {rig.app.shell_for(s) for s in songs} == {"ceramic"}
+    rig.app.state.set("shell", "white")
+    assert {rig.app.shell_for(s) for s in songs} == {"white"}
 
 
 def test_unknown_options_fall_back(rig):
-    for key, value in (("shell", "gone"), ("sticker", "gone"), ("light", "gone")):
+    for key, value in (("shell", "gone"), ("sticker", "gone")):
         rig.app.state.set(key, value)
-    assert (rig.app.shell, rig.app.sticker, rig.app.deck_light) == ("black-label", "own", "dark")
+    assert (rig.app.shell, rig.app.sticker) == ("black-label", "own")
 
 
-def test_the_display_rows_step_shell_sticker_and_light(rig):
+def test_the_display_rows_step_shell_and_sticker(rig):
     from tapedeck.app import SHELL_CHOICES
     from test_looks import open_display, to_row
 
@@ -182,25 +189,7 @@ def test_the_display_rows_step_shell_sticker_and_light(rig):
     to_row(rig, "STICKER")
     rig.press("a")
     assert rig.app.sticker == "big" and rig.app.state.get("sticker") == "big"
-    to_row(rig, "LIGHT")
-    rig.press("right")
-    assert rig.app.deck_light == "lit"
-    assert dict((r[0], r[1]) for r in rig.app.display_rows())["LIGHT"] == "Lit"
-
-
-def test_light_changes_the_deck_on_the_playing_screen(rig):
-    from tapedeck.ui import H, UI, W
-
-    pygame.display.init()
-    pygame.font.init()
-    rig.play("den", "library://album/album0")
-    ui = UI(rig.app, pygame.display.set_mode((W, H)), ART)
-    rig.until(lambda: ui.eject.ready)
-    ui.draw()
-    dark = pygame.image.tobytes(ui.screen.subsurface((0, 560, 1024, 40)), "RGB")  # the deck below the tape
-    rig.app.state.set("light", "lit")
-    ui.draw()
-    assert pygame.image.tobytes(ui.screen.subsurface((0, 560, 1024, 40)), "RGB") != dark
+    assert "LIGHT" not in [r[0] for r in rig.app.display_rows()]  # the dark deck only: Chris
 
 
 def test_the_playing_screen_redraws_when_the_shell_changes(rig):
@@ -237,18 +226,23 @@ def test_on_the_gpu_path_a_shell_has_holes_and_the_reels_show_through_them(gpu):
     assert jpeg.get_flags() & pygame.SRCALPHA
 
 
-@pytest.mark.parametrize("name", ["deck.jpg", "deck-lit.jpg"])
-def test_the_deck_shows_the_same_either_side_of_the_tape(name):
-    deck = pygame.image.load(str(ART / "deck" / name))
-    w, h = deck.get_size()
-
-    def light(x0):
-        side = pygame.image.tobytes(deck.subsurface((x0, 0, 16, h)), "RGB")
-        return sum(side) / len(side)
-
-    left, right = light(0), light(w - 16)  # the 16 px strips beside the tape at rest
-    assert abs(left - right) < 6
-
-
-def test_every_shell_has_pale_hubs_that_show_against_it():
-    assert {s["hub"] for s in INFO["shells"]} == {"white"}
+def test_none_of_the_deck_shows_beside_a_solid_tape():
+    """Chris: round the tape it goes to black. The deck is cut to what every tape covers, so it shows only through a
+    shell's holes, and while the tape is out."""
+    pygame.display.init()
+    pygame.display.set_mode((8, 8))
+    try:
+        deck = pygame.image.load(str(ART / "deck" / "deck.jpg")).convert()
+        for s in INFO["shells"]:
+            mask = pygame.image.load(str(ART / "shells" / f"{s['file']}-mask.png")).convert_alpha()
+            screen = deck.copy()
+            cover = pygame.Surface(mask.get_size(), pygame.SRCALPHA)
+            cover.fill((0, 0, 0, 255))
+            cover.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            screen.blit(cover, TAPE_AT)  # the shell, as black: what is left is the deck beside it
+            w, h = screen.get_size()
+            for box in ((0, 0, 40, h), (w - 40, 0, 40, h), (0, 0, w, 14)):  # left, right, top
+                seen = pygame.image.tobytes(screen.subsurface(box), "RGB")
+                assert max(seen) < 24, (s["name"], box)
+    finally:
+        pygame.display.quit()
