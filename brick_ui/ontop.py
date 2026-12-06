@@ -26,6 +26,9 @@ class Picture:
     def __init__(self, surf: pygame.Surface, at: pygame.Rect):
         self.surf, self.at = surf, at
 
+    def bounds(self) -> pygame.Rect:
+        return pygame.Rect(self.at)
+
     def soft(self, s: pygame.Surface) -> None:
         s.blit(self.surf, self.at)
 
@@ -74,6 +77,10 @@ class Warp:
             if sy1 > sy0 and dst.w > 0 and dst.h > 0:
                 yield pygame.Rect(0, sy0, self.surf.get_width(), sy1 - sy0), dst
 
+    def bounds(self) -> pygame.Rect:
+        dst = [d for _s, d in self._strips()]
+        return dst[0].unionall(dst[1:]) if dst else pygame.Rect(0, 0, 0, 0)
+
     def soft(self, s: pygame.Surface) -> None:
         src = dimmed(self.surf, self.brightness)
         for srect, dst in self._strips():
@@ -109,6 +116,10 @@ def spans(points):
 class Quad:
     def __init__(self, points, colour):
         self.points, self.colour = [tuple(p) for p in points], tuple(colour[:3])
+
+    def bounds(self) -> pygame.Rect:
+        rows = [pygame.Rect(x0, y, x1 - x0, 1) for y, x0, x1 in spans(self.points)]
+        return rows[0].unionall(rows[1:]) if rows else pygame.Rect(0, 0, 0, 0)
 
     def soft(self, s: pygame.Surface) -> None:
         for y, x0, x1 in spans(self.points):
@@ -153,6 +164,9 @@ class Shadow:
         self.box = box.inflate(2 * softness, 2 * softness)
         self.soft_part = softness / max(1, min(self.box.w, self.box.h)) * 2
         self.darkness = darkness
+
+    def bounds(self) -> pygame.Rect:
+        return pygame.Rect(self.box)
 
     def soft(self, s: pygame.Surface) -> None:
         if self.box.w > 0 and self.box.h > 0:

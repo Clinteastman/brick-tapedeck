@@ -112,6 +112,31 @@ def test_the_tape_only_moves_when_it_is_the_real_one(rig, ui):
     assert ui.eject.kind is None
 
 
+@pytest.mark.parametrize("name,dimmer", [("vfd", None), ("dotmatrix", None), ("plain", 1)])
+def test_a_partial_frame_on_the_cpu_path_matches_a_whole_one(rig, ui, name, dimmer):
+    rig.app.look = looks.make(name) if dimmer is None else looks.make(name, dimmer=dimmer)
+    ui._sig = None
+    assert ui.frame(ui.display) is True
+    places = [pygame.Rect(300, 120, 40, 30), pygame.Rect(40, 640, 60, 20)]  # on the tape's label, in the readouts
+    for place, colour in zip(places, [(200, 30, 30), (30, 200, 90)]):
+        ui.screen.fill(colour, place)
+    assert ui._finish(ui.display, places) == places
+    partial = pygame.image.tobytes(ui.display, "RGB")
+    ui.look.changed()
+    ui._finish(ui.display, True)
+    assert pygame.image.tobytes(ui.display, "RGB") == partial
+    assert ui.display.get_at((310, 130))[:3] != ui.display.get_at((10, 10))[:3]  # the new colour shows
+
+
+def test_a_partial_frame_keeps_the_pictures_on_top_as_they_were_elsewhere(rig, ui):
+    rig.app.look = looks.make("vfd")
+    ui._sig = None
+    ui.frame(ui.display)
+    before = ui.display.get_at((420, 200))[:3]  # on the tape, away from the place that changes
+    ui._finish(ui.display, [pygame.Rect(40, 640, 60, 20)])
+    assert ui.display.get_at((420, 200))[:3] == before
+
+
 def test_tiles_cover_the_rect_once():
     from tapedeck.ui import tiles
 
@@ -211,6 +236,21 @@ def test_only_the_parts_of_the_tape_that_changed_are_painted_again(rig, gpu):
     rect, _see, surf = next(t for t in ui._tops if t[0].collidepoint(300, 120))
     assert surf.get_at((300 - rect.x, 120 - rect.y))[:3] == ui.screen.get_at((300, 120))[:3]
     ui.p.over.clear()
+
+
+def test_a_changed_part_of_the_tape_updates_its_texture_in_place(rig, gpu):
+    ui, screen = gpu
+    rig.app.look = looks.make("vfd")
+    ui._sig = None
+    ui.show(screen)
+    rect, _see, surf = next(t for t in ui._tops if t[0].collidepoint(300, 120))
+    texture = screen.texture_of(surf)
+    changed = pygame.Rect(300, 120, 10, 10)
+    ui.screen.fill((200, 30, 30), changed)
+    ui._on_top(screen, [changed])
+    screen.compose(ui.p, changed=[changed])
+    assert screen.texture_of(surf) is texture  # the same texture, not a new one
+    assert screen.grab().get_at((305, 125))[:3] == (200, 30, 30)
 
 
 def test_the_dimmer_dims_the_tape_on_top(rig, gpu):

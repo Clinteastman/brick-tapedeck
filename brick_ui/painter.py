@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import pygame
 
+from . import areas
+from . import glass as _glass
 from . import looks as _looks
 from . import ontop as _ontop
 from .fonts import Letters
@@ -26,12 +28,19 @@ BUTTON_NAMES = {"l1": "L1", "r1": "R1", "l2": "L2", "r2": "R2", "start": "START"
 
 
 class Painter:
-    def __init__(self, surface: pygame.Surface, look: _looks.Look | None = None):
+    def __init__(self, surface: pygame.Surface, look: _looks.Look | None = None, partial: bool = False):
         self.s = surface
         self.look = look or _looks.Look()
         self._text: dict = {}
         self.over: list = []  # (surface, where): true-colour pictures put on top by finish()
         self.kept: list = []  # rects of the frame kept out of the look by finish()
+        self._under: list = []  # (what was under, where) for each thing put on top in the last frame
+        self._finished_by = None  # the look the last frame was finished with
+        self._raw = None  # the frame as drawn, for a look of the app's own on partial frames
+        # partial frames in use: whole frames then keep the frame as drawn too (one copy, 3.6 ms on the Brick), so
+        # a partial frame can follow. Pass partial=True if the app will pass changed=; the first finish(changed)
+        # sets it too, but that first partial frame must have been drawn whole.
+        self.partial = partial
         self.small, self.body, self.big = Letters(SMALL), Letters(BODY), Letters(BIG)
 
     def font(self, size: int) -> Letters:
@@ -203,19 +212,80 @@ class Painter:
         """A soft dark patch over the box round these points, on top of the look, under what is drawn next."""
         self.over.append(_ontop.Shadow(points, softness, darkness))
 
+    def glass(self, bake, at, ms: float | None = None) -> None:
+        """The view through a glass.Bake (what is behind, bent by thick glass or plastic) on top of the look, its
+        top left at `at`. ms: bake for up to that many ms first (bake.work), so a bake moves on while it is shown.
+        The DIMMER dims it like the other pictures on top."""
+        if ms:
+            bake.work(ms)
+        self.over.append(_glass.Shown(bake, at, self.look.light))
+
     def keep(self, rect) -> None:
         """Keep this part of the frame (already drawn) out of the look: finish() puts it back as drawn."""
         self.kept.append(pygame.Rect(rect).clip(self.s.get_rect()))
 
-    def finish(self) -> None:
+    def finish(self, changed=None) -> None:
         """End the frame: the look laid over it, then the kept parts and the true-colour pictures on top. Call it
-        once per frame, before pygame.display.flip()."""
-        kept = [(self.s.subsurface(r).copy(), r) for r in self.kept if r.w and r.h]
-        self.look.finish(self.s)
+        once per frame, before pygame.display.flip().
+
+        changed: the rects drawn since the last frame, when the app knows them; the look then redoes only what
+        they affect (VFD and dot-matrix cost about what plain costs when little changes). Every pixel of each
+        changed rect must have been drawn; outside them, leave the frame as the last finish left it. Things on top
+        (picture, warp, quad, shadow, keep) are added again every frame they show, as on the GPU path: last
+        frame's are taken off first. None (the default): the whole frame was drawn."""
+        s = self.s
+        rects = None if changed is None else areas.clipped(changed, s.get_rect())
+        if changed is not None:
+            self.partial = True
+        if rects is not None:
+            for under, at in reversed(self._under):  # take last frame's things on top off again
+                for piece in areas.minus(at, rects):
+                    s.blit(under, piece, piece.move(-at.x, -at.y))
+        self._under = []
+        look = self.look
+        if rects is not None and self._finished_by is not None and look is not self._finished_by:
+            old = self._finished_by  # a new look: start it from the frame as drawn, all of it
+            raw = old.raw() if _takes_changed(old) else self._raw  # an app's own look: the Painter kept it
+            if raw is not None and raw.get_size() == s.get_size():
+                for r in rects:
+                    raw.blit(s, r, r)
+                s.blit(raw, (0, 0))
+            rects = None
+        self._finished_by = look
+        kept = [(s.subsurface(r).copy(), r) for r in self.kept if r.w and r.h]
+        if rects is not None and _takes_changed(look):
+            look.finish(s, rects)
+            raw = look.raw()
+            if raw is not None:  # a kept part may be outside the rects, where s is already finished
+                kept = [(raw.subsurface(r).copy(), r) for _surf, r in kept]
+        elif _takes_changed(look):
+            look.finish(s, [s.get_rect()] if self.partial else None)
+        else:
+            # a look of the app's own that only takes the whole frame: keep the frame as drawn, so a partial
+            # frame is put back to as drawn (outside the rects it was finished) before the look goes over it
+            raw = self._raw
+            if rects is not None and raw is not None and raw.get_size() == s.get_size():
+                for r in rects:
+                    raw.blit(s, r, r)
+                s.blit(raw, (0, 0))
+                if self.kept:
+                    kept = [(raw.subsurface(r).copy(), r) for _surf, r in kept]
+            elif not self.partial:
+                self._raw = None
+            elif raw is None or raw.get_size() != s.get_size():
+                self._raw = s.copy()
+            else:
+                raw.blit(s, (0, 0))
+            look.finish(s)
         for surf, at in kept:
-            self.s.blit(surf, at)
+            self._under.append((s.subsurface(at).copy(), at))
+            s.blit(surf, at)
+        bounds = s.get_rect()
         for thing in self.over:
-            thing.soft(self.s)
+            at = thing.bounds().clip(bounds)
+            if at.w and at.h:
+                self._under.append((s.subsurface(at).copy(), at))
+            thing.soft(s)
         self.over.clear()
         self.kept.clear()
 
@@ -253,20 +323,31 @@ class Painter:
         """Button hints after a rule: the button in white, what it does in DIM. "hold:a" is "HOLD A"; "logo"
         draws the logo mark; an empty button shows the words alone."""
         self.rule(FOOT_RULE)
-        x = LEFT
+        parts = []  # (button name or "logo", what, width of the button part, width of the words)
         for button, what in hints:
             key = button.replace("hold:", "")
             if key == "logo":
-                x += self.logo(x, FOOT) + 12
-            else:
-                name = BUTTON_NAMES.get(key, key.upper())
-                if button.startswith("hold:"):
-                    name = "HOLD " + name
-                if name:
-                    x += self.text(x, FOOT, name, self.small, INK, middle=True) + 12
-            x += self.text(x, FOOT, what, self.small, DIM, middle=True) + 26
-            if x > RIGHT - 40:
+                parts.append(("logo", what, 18 + 12, self.width(what, self.small)))
+                continue
+            name = BUTTON_NAMES.get(key, key.upper())
+            if button.startswith("hold:"):
+                name = "HOLD " + name
+            parts.append((name, what, self.width(name, self.small) + 12 if name else 0, self.width(what, self.small)))
+        # all of them with the usual gap if they fit, else a tighter gap, else as many as fit (never one cut off)
+        gap = 26
+        if LEFT + sum(b + w for _n, _w, b, w in parts) + gap * (len(parts) - 1) > RIGHT:
+            gap = 16
+        x = LEFT
+        for name, what, bw, ww in parts:
+            if x + bw + ww > RIGHT:
                 break
+            if name == "logo":
+                self.logo(x, FOOT)
+            elif name:
+                self.text(x, FOOT, name, self.small, INK, middle=True)
+            x += bw
+            self.text(x, FOOT, what, self.small, DIM, middle=True)
+            x += ww + gap
 
     def scrollbar(self, x: int, y: int, height: int, top: int, shown: int, total: int) -> None:
         if total > shown:
@@ -296,6 +377,22 @@ def steps(p: Painter, trail, step: int) -> None:
 _PICTURES: dict = {}
 
 
+_TAKES: dict = {}
+
+
+def _takes_changed(look) -> bool:
+    """Whether a look's finish() takes changed rects (a look of the app's own may only take the frame)."""
+    cls = type(look)
+    if cls not in _TAKES:
+        import inspect
+
+        try:
+            _TAKES[cls] = "changed" in inspect.signature(look.finish).parameters
+        except (TypeError, ValueError):
+            _TAKES[cls] = False
+    return _TAKES[cls]
+
+
 def forget_picture(img=None) -> None:
     """Pictures are kept by the object, so one redrawn in place (a reused buffer) shows its old content until it
     is forgotten. forget_picture(img) drops it; forget_picture() drops them all."""
@@ -304,6 +401,15 @@ def forget_picture(img=None) -> None:
         return
     for key in [k for k, kept in _PICTURES.items() if kept[0] is img]:
         del _PICTURES[key]
+
+
+def ready(surf: pygame.Surface) -> pygame.Surface:
+    """A surface in a layout quick to draw: convert_alpha() (or convert()) when a display mode is set. On the GPU
+    path there is none (convert() would fail), so it is made 32-bit ARGB, the frame's own layout."""
+    alpha = surf.get_alpha() is not None or surf.get_flags() & pygame.SRCALPHA
+    if pygame.display.get_init() and pygame.display.get_surface() is not None:
+        return surf.convert_alpha() if alpha else surf.convert()
+    return surf.convert(pygame.Surface((1, 1), pygame.SRCALPHA, 32))
 
 
 def picture_surface(img, w: int, h: int, look: _looks.Look | None = None) -> pygame.Surface:
@@ -318,7 +424,7 @@ def picture_surface(img, w: int, h: int, look: _looks.Look | None = None) -> pyg
             iw, ih = img.get_size()
             scale = min(w / iw, h / ih)
             size = (max(1, int(iw * scale)), max(1, int(ih * scale)))
-            small = pygame.transform.smoothscale(img.convert_alpha() if img.get_alpha() else img, size) \
+            small = pygame.transform.smoothscale(ready(img) if img.get_alpha() else img, size) \
                 if size != (iw, ih) else img
             surf = look.surface(small)
         else:
@@ -331,4 +437,5 @@ def picture_surface(img, w: int, h: int, look: _looks.Look | None = None) -> pyg
     return kept[1]
 
 
-__all__ = ["BUTTON_NAMES", "H", "Painter", "W", "forget_picture", "picture_surface", "steps", "trail_width"]
+__all__ = ["BUTTON_NAMES", "H", "Painter", "W", "forget_picture", "picture_surface", "ready", "steps",
+           "trail_width"]

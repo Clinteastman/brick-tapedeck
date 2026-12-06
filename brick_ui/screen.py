@@ -20,12 +20,22 @@ one smoothscale a frame).
 from __future__ import annotations
 
 import os
+import time
 
 import pygame
 
 from .style import H, W
 
 MODES = ("auto", "gpu", "software")
+
+
+def refresh_rate() -> int:
+    """The screen's refresh rate in Hz (60 when SDL does not say)."""
+    try:
+        rates = pygame.display.get_desktop_refresh_rates()
+    except (AttributeError, pygame.error):
+        rates = []
+    return next((r for r in rates if r and r > 0), 60)
 
 
 class Screen:
@@ -40,6 +50,10 @@ class Screen:
         self._pictures: dict = {}
         self.real = None  # the display surface, software path at another size
         self.box = None  # where the frame goes on a screen of another size
+        self.refresh = 0  # the screen's refresh rate in Hz on the GPU path (vsync), 0 when unknown
+        self.shown_at = None  # time.monotonic() just after the last frame was shown (on the GPU path: at a vsync)
+        self.ready_at = None  # time.monotonic() when the last frame was ready to show (before waiting for vsync)
+        self.hold_until = None  # set by a Pacer: present() not before this time.monotonic(), so it hits its vsync
 
     @classmethod
     def open(cls, size=(W, H), mode: str | None = None, fullscreen: bool | None = None, title: str = "brick-ui"):
@@ -91,6 +105,7 @@ class Screen:
         self.surface = pygame.Surface(self.size, pygame.SRCALPHA, 32)
         self.surface.fill((0, 0, 0, 255))
         self.mode = "gpu"
+        self.refresh = refresh_rate()
         pygame.mouse.set_visible(False)
 
     def _open_software(self, fullscreen) -> None:
@@ -110,18 +125,25 @@ class Screen:
         pygame.mouse.set_visible(False)
 
     def show(self, p, changed=None) -> None:
-        """Finish and show the frame the Painter p drew on self.surface. changed: the rects that changed since the
-        last frame, if the app knows them (GPU path: only those are sent, a strip of 100 rows costs 0.8 ms on the
-        Brick against 2.9 ms for the whole frame). None sends the whole frame."""
+        """Finish and show the frame the Painter p drew on self.surface. changed: the rects drawn since the last
+        frame, if the app knows them; every pixel of each must have been drawn, and nothing outside them. GPU path:
+        only those are sent (a strip of 100 rows costs 0.8 ms on the Brick against 2.9 ms for the whole frame).
+        Software path: the look redoes only what they affect (p.finish(changed)). None: the whole frame."""
         if self.mode == "software":
-            p.finish()
+            p.finish(changed)
             if self.real is not None:
                 self.real.fill((0, 0, 0))
                 pygame.transform.smoothscale(self.surface, self.box.size, self.real.subsurface(self.box))
             pygame.display.flip()
+            self.shown_at = time.monotonic()
             return
         self.compose(p, changed)
+        wait = (self.hold_until or 0) - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        self.ready_at = time.monotonic()
         self.renderer.present()
+        self.shown_at = time.monotonic()
 
     def compose(self, p, changed=None) -> None:
         """The GPU part of show() without present(), for tests and screenshots."""
@@ -164,15 +186,53 @@ class Screen:
                 self._pictures.clear()
             t = gpu.from_surface(self.renderer, surf)
             t.blend_mode = gpu.BLEND
-            got = self._pictures[id(surf)] = (surf, t)
+            got = self._pictures[id(surf)] = [surf, t, None]
+        elif got[2] is not None:
+            self._upload(surf, got[1], got[2])
+            got[2] = None
         return got[1]
+
+    @staticmethod
+    def _upload(surf, t, rects) -> None:
+        """Send a kept picture's new pixels into its own texture: the whole of it, or only the rects (merged first,
+        as each upload has a fixed cost: about 1 ms on the Brick)."""
+        from . import areas
+
+        if rects is True:
+            t.update(surf)
+            return
+        for r in areas.merge(areas.clipped(rects, surf.get_rect())):  # clipped can make touching rects
+            t.update(surf.subsurface(r), r)
+
+    def ready(self, surf: pygame.Surface) -> pygame.Surface:
+        """A loaded picture in a layout quick to draw on this screen. Use it instead of convert_alpha(), which
+        fails on the GPU path (there is no display mode there)."""
+        from .painter import ready
+
+        return ready(surf)
 
     def texture_of(self, surf):
         """The GPU texture of a surface drawn on top of the look, kept while the same surface comes again."""
         return self._picture(surf, True)
 
+    def changed(self, surf, rects=None) -> None:
+        """A kept picture (texture_of, or anything put on top) whose pixels changed in place: the next time it is
+        drawn its own texture is updated, only in rects (in the picture's own px) if given, else all of it. Much
+        cheaper than forget(), which makes a new texture and sends every pixel. Safe to call on any path: on the
+        software path, or for a picture not on the GPU yet, it does nothing."""
+        got = self._pictures.get(id(surf))
+        if got is None or got[0] is not surf:
+            return
+        if rects is None or got[2] is True:
+            got[2] = True
+        else:
+            from . import areas
+
+            got[2] = areas.merge((got[2] or []) + [pygame.Rect(r) for r in rects])
+
     def forget(self, surf=None) -> None:
-        """Drop the kept texture of a surface whose pixels changed in place (or all of them)."""
+        """Drop the kept texture of a surface (or all of them). For pixels changed in place, changed() is
+        cheaper."""
         if surf is None:
             self._pictures.clear()
         else:

@@ -94,14 +94,32 @@ class VfdFinish(Finish):
         glass = vfd.glass_surface(max(1, w // vfd.NEAR_SHRINK), max(1, h // vfd.NEAR_SHRINK), look.glass_colour())
         self.glass = from_surface(renderer, glass)
         self.glass.blend_mode = ADD
-        self.wires = [pygame.Rect(0, y, w, 1) for y in range(vfd.WIRE_FIRST, h, vfd.WIRE_STEP)]
+        # the grid wires as one texture each way (two draws a frame, not two per wire): white where nothing is
+        # taken, dimmed on a wire (MOD); black but for the wire's own light (ADD)
+        keep = round(255 * (1 - vfd.WIRE_DIM))
+        dim, glowing = pygame.Surface((w, h)), pygame.Surface((w, h))
+        dim.fill((255, 255, 255))
+        glowing.fill((0, 0, 0))
+        for y in range(vfd.WIRE_FIRST, h, vfd.WIRE_STEP):
+            dim.fill((keep,) * 3, (0, y, w, 1))
+            glowing.fill((look.wire_light(),) * 3, (0, y, w, 1))
+        self.wire_dim = from_surface(renderer, dim, smooth=False)
+        self.wire_dim.blend_mode = MOD
+        self.wire_glow = from_surface(renderer, glowing, smooth=False)
+        self.wire_glow.blend_mode = ADD
+        self.frames = 0
+        self.seen = None  # look.changes when the glow was last made
 
     def draw(self, frame) -> None:
         r, v = self.r, self.v
-        src = frame
-        for step in self.steps:
-            _halve(r, src, step)
-            src = step
+        # the glow is redone every GLOW_EVERY frames, or at once after look.changed(), as on the CPU
+        if self.frames % v.GLOW_EVERY == 0 or self.seen != self.look.changes:
+            src = frame
+            for step in self.steps:
+                _halve(r, src, step)
+                src = step
+            self.seen = self.look.changes
+        self.frames += 1
         near, far = self.steps[2], self.steps[4]
         r.target = None
         frame.blend_mode = NONE
@@ -115,16 +133,8 @@ class VfdFinish(Finish):
             t.draw()
             t.color = (255, 255, 255)
         self.glass.draw()
-        keep = round(255 * (1 - v.WIRE_DIM))
-        r.draw_blend_mode = MOD
-        r.draw_color = (keep, keep, keep, 255)
-        for rect in self.wires:
-            r.fill_rect(rect)
-        r.draw_blend_mode = ADD
-        r.draw_color = (self.look.wire_light(),) * 3 + (255,)
-        for rect in self.wires:
-            r.fill_rect(rect)
-        r.draw_blend_mode = NONE
+        self.wire_dim.draw()
+        self.wire_glow.draw()
 
 
 class DotFinish(Finish):

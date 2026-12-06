@@ -64,6 +64,9 @@ class NoGpu:
     def forget(self, surf=None):
         pass
 
+    def changed(self, surf, rects=None):
+        pass
+
 
 def main(look="plain", tape="real", seconds=20.0, path="cpu"):
     pygame.font.init()

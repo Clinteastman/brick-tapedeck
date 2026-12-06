@@ -243,12 +243,12 @@ def thumb(p: Painter, item: Item, box: pygame.Rect) -> None:
         p.picture(item.picture, box)
     else:
         p.rect(dim(item.colour, .22), box)
-        font = p.body if box.w > 200 else p.small
-        lines = p.wrap(item.name, box.w - 16, font)[:2]
-        top = box.centery - len(lines) * (font.get_height() + 6) // 2
+        font = p.letters(p.body if box.w > 200 else p.small)  # as the look draws it (dot-matrix letters are taller)
+        step = font.get_height() + 6
+        lines = p.wrap(item.name, box.w - 16, font)[:max(1, min(2, (box.h - 8) // step))]
+        top = box.centery - len(lines) * step // 2
         for i, line in enumerate(lines):
-            p.text(box.centerx, top + i * (font.get_height() + 6), p.fit(line, box.w - 16, font), font,
-                   item.colour, centre=True)
+            p.text(box.centerx, top + i * step, p.fit(line, box.w - 16, font), font, item.colour, centre=True)
     p.rect(LINE, box, 1)
 
 
