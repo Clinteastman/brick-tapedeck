@@ -35,6 +35,7 @@ RED, CREAM, INK = (196, 64, 52), (240, 232, 214), (38, 34, 32)
 ORIGINAL = "original"  # the app's first tape, SideB's drawn shell
 PHOTO_HOLE = 64  # half the square round a photo shell's hub hole (the hole is 62 across the middle)
 PEN = (34, 44, 110)  # the ink the song is written on a strip in
+MAKE_MS, MAKE_REST = 4, 0.004  # a background make bends in goes of 4 ms, with 4 ms between for the frames
 BEND_MS, FIRST_MS = 8, 8  # ms a frame of bending: a pack step is about 250 ms of it on the Brick, so at 3 the packs fell behind
 
 
@@ -184,7 +185,8 @@ class Cassette:
                 inside = self._make_inside(spec)
                 pack = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['tape']}.png")))
                 inside.packs(sizes, lambda size: pygame.transform.smoothscale(pack, (size, size)))
-                inside.bake.finish()
+                while inside.bake.work(MAKE_MS):  # in short goes, so the tape going out keeps its frames
+                    time.sleep(MAKE_REST)
                 out.append(inside)
             except Exception:  # made again in the foreground, where an error shows
                 pass

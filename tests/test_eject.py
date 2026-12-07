@@ -393,3 +393,87 @@ def test_a_press_in_the_fade_drops_the_click_to_come(rig, ui):
     assert rig.app.sounds.played[-1][0] == "insert"
     press(rig, ui, "b")
     assert ui.eject.kind is None and rig.app.sounds.played == []
+
+
+def slow(ui, monkeypatch, seconds=0.4):
+    """A label takes as long as on a Brick: the clock moves on while it is made."""
+    made = []
+    real = ui.cassette.set_label
+
+    def set_label(*args):
+        made.append(ui.now[0])
+        ui.now[0] += seconds
+        return real(*args)
+
+    monkeypatch.setattr(ui.cassette, "set_label", set_label)
+    return made
+
+
+def test_a_new_tape_slow_to_make_is_made_before_it_moves_so_none_of_its_way_in_is_skipped(rig, ui, monkeypatch):
+    """Chris: sometimes it lags so much you do not see the old tape go out or the new one come in. On a Brick the
+    new tape's label and shell took ~400 ms in the slide's first frame, most of the 0.64 s it takes to go in."""
+    made = slow(ui, monkeypatch)
+    new_song(rig, ui)
+    ui.now[0] += OUT_TIME + 0.01
+    ui.draw()
+    assert len(made) == 1 and ui.eject.kind == IN
+    assert ui.eject._began == ui.now[0]  # its clock starts once it is made
+    ui.now[0] += 0.02
+    ui.draw()
+    tipped, lifted, _ = stance(IN, (ui.now[0] - ui.eject._began) * FAST)
+    assert lifted > eject.CLEAR * 0.8  # seen from near the very top of its way in (0.4 s late, it was nearly down)
+
+
+def test_a_song_chosen_in_the_lists_is_made_before_the_fade_starts(rig, ui, monkeypatch):
+    listed(rig, ui)
+    new_song(rig)
+    made = slow(ui, monkeypatch)
+    press(rig, ui, "start")
+    assert len(made) == 1 and ui._faded == ui.now[0] and ui.eject._began == ui.now[0] + FADE
+
+
+def test_the_empty_deck_waits_a_moment_for_the_new_cover(rig, ui, monkeypatch):
+    from tapedeck.ui import COVER_WAIT
+
+    coming = [True]
+    monkeypatch.setattr(ui.covers, "loading", lambda url: coming[0])
+    new_song(rig, ui)
+    ui.now[0] += OUT_TIME + 0.01
+    assert ui.draw() == [] and ui.eject.kind is None and ui._swap  # out, and the deck empty while it comes
+    ui.now[0] += COVER_WAIT / 2
+    assert ui.draw() == [] and ui.eject.kind is None
+    coming[0] = False
+    ui.draw()
+    assert ui.eject.kind == IN  # in as soon as it has come
+
+
+def test_a_cover_that_never_comes_is_not_waited_for_long(rig, ui, monkeypatch):
+    from tapedeck.ui import COVER_WAIT
+
+    monkeypatch.setattr(ui.covers, "loading", lambda url: True)
+    new_song(rig, ui)
+    ui.now[0] += OUT_TIME + 0.01
+    ui.draw()
+    ui.now[0] += COVER_WAIT + 0.01
+    ui.draw()
+    assert ui.eject.kind == IN
+
+
+def test_a_cover_that_comes_as_the_tape_goes_in_goes_on_once_it_is_home(rig, ui, monkeypatch):
+    """A new label mid-slide would cost a Brick a skip in it."""
+    cover = [None]
+    monkeypatch.setattr(ui, "_cover", lambda n: cover[0])
+    new_song(rig, ui)
+    ui.now[0] += OUT_TIME + 0.01
+    ui.draw()
+    assert ui.eject.kind == IN
+    made = slow(ui, monkeypatch, 0.0)
+    cover[0] = pygame.Surface(ui.cassette.face, pygame.SRCALPHA)
+    cover[0].fill((200, 30, 30, 255))
+    ui.now[0] += IN_TIME / 2
+    ui.draw()
+    assert ui.eject.kind == IN and made == []
+    ui.now[0] += IN_TIME
+    ui.draw()
+    ui.draw()
+    assert ui.eject.kind is None and len(made) == 1  # home, then the cover

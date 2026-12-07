@@ -32,6 +32,7 @@ W, H = 1024, 768
 SCALE = 1.0  # the art's own size, which fills the screen's width
 HOME = 0.17  # seconds into insert.wav of its click, the tape pressed home
 TAPE_AT = (16, 10)
+COVER_WAIT = 1.0  # seconds the empty deck waits for a new song's cover, so the tape goes in with its art
 LEFT, RIGHT = 40, 984
 RULER = 612
 LOGO = "logo"
@@ -103,6 +104,7 @@ class UI:
         self._old = self._new = None  # the pictures a fade goes between
         self._song = None  # the song the tape on the deck is for
         self._swap = False  # the tape going out is to come straight back in with the new song
+        self._waited = None  # when the deck, empty, began to wait for the new song's cover
         self._faded = 0.0
         self._label = None
         self._last_cover = None  # (song, picture) last drawn
@@ -314,7 +316,7 @@ class UI:
         now = self._clock()
         seconds = min(0.1, now - self._frame) if self._frame else 0.0
         self._frame = now
-        self._moving_tape(now)
+        now = self._moving_tape(now)  # later, if the new tape had to be made first
         a = self.app
         if a.tape == "real":  # a see-through shell is made in the background as soon as the song is known
             n = a.deck.now()
@@ -335,11 +337,13 @@ class UI:
         if self._swap and not self.eject.kind:  # out with the old song, and straight in with the new
             if self.app.screen != DECK:
                 self._swap = False
-            elif self.cassette.making:
-                return []  # its see-through shell is still being made: the deck stays empty a moment longer
+            elif self.cassette.making or self._cover_coming(now):
+                return []  # its see-through shell or its cover is still coming: the deck stays empty a moment longer
             else:
-                self._swap = False
-                self._move_tape(IN, now, now)
+                self._swap, self._waited = False, None
+                tape = self._new_tape()  # slow on a Brick, so made before the clock starts, or the slide would skip
+                now = self._clock()
+                self._move_tape(IN, now, now, tape)
         sig = self._signature(now)
         changed = sig != self._sig
         if changed:
@@ -403,22 +407,44 @@ class UI:
             self._swap = False
             self._old = self._new = None
             self._sig = None
-            return  # somebody in a hurry: straight there, with nothing new started
+            return now  # somebody in a hurry: straight there, with nothing new started
         if was != a.screen and DECK in (was, a.screen) and {was, a.screen} <= {DECK, SHELF, SEARCH}:
             self._pressed = a.presses
-            self._fade(now)
             if a.screen == DECK and self._moves() and song != self._song and None not in (song, self._song):
-                self._move_tape(IN, now, now + FADE)  # a song chosen in the lists goes in once the deck can be seen
-            return
+                tape = self._new_tape()  # before the fade's clock starts, as it is slow on a Brick
+                now = self._clock()
+                self._fade(now)
+                self._move_tape(IN, now, now + FADE, tape)  # a song chosen in the lists goes in once the deck can be seen
+            else:
+                self._fade(now)
+            return now
         if a.screen == DECK and not self.eject.kind and not self._old and self._moves() and song != self._song and None not in (song, self._song):
             self._pressed = a.presses
-            self._swap = True
+            self._swap, self._waited = True, None
             self._move_tape(OUT, now, now)  # with the old label: the new one is drawn once the tape is out
+        return now
 
-    def _move_tape(self, kind, now, at):
+    def _new_tape(self):
+        """The new song's shell and label put on, and its whole picture made, ready to move."""
+        d = self.app.deck
+        n = d.now()
+        self._put_on(n.title or "Nothing playing", n.artist, n.album, n.year, self._cover(n), bool(self.app.likes.liked(d.song())))
+        return self.cassette.front, self.cassette.whole(self._progress(n))
+
+    def _cover_coming(self, now):
+        """True while the new song's cover is still on its way, for a second at most."""
+        n = self.app.deck.now()
+        self._cover(n)  # asks for it
+        if not self.covers.loading(n.image_url):
+            return False
+        if self._waited is None:
+            self._waited = now
+        return now - self._waited < COVER_WAIT
+
+    def _move_tape(self, kind, now, at, tape=None):
         """Start the tape moving, quickly, from at, with its sound: the eject as it comes out, and a
         click as it is pressed home."""
-        self.eject.start(kind, at, FAST)
+        self.eject.start(kind, at, FAST, tape)
         if self.eject.kind != kind:
             return  # it did not start
         if kind == OUT:
@@ -524,17 +550,23 @@ class UI:
         elif self.app.tape == "icon":
             self.icon.draw(self.p, title, artist, album, liked, cover)
         else:
-            a = self.app
             deck = self.eject.deck
-            self.cassette.behind(deck, TAPE_AT)
-            shell = a.shell_for("|".join(str(x or "") for x in (title, artist, album)))
-            label = (shell, a.sticker, title, artist, album, year, cover, liked)
-            if self.cassette.use(shell, a.sticker) or label != self._label:
-                self._label = label
-                self.cassette.set_label(*self._label_args(title, sub, cover), album or title, year, liked)
+            self._put_on(title, artist, album, year, cover, liked)
             if deck is not None:  # the deck's well round the tape, and through its holes
                 self.screen.blit(deck, (0, 0))
             self.cassette.draw(self.screen, TAPE_AT, progress)
+
+    def _put_on(self, title, artist, album, year, cover, liked):
+        """The real tape's shell and label for this song. Not a new label while it goes in: a cover that comes
+        then would cost a Brick a skip in the slide, so it goes on once the tape is home."""
+        a = self.app
+        sub = ", ".join(x for x in (artist, album) if x)
+        self.cassette.behind(self.eject.deck, TAPE_AT)
+        shell = a.shell_for("|".join(str(x or "") for x in (title, artist, album)))
+        label = (shell, a.sticker, title, artist, album, year, cover, liked)
+        if self.cassette.use(shell, a.sticker) or (label != self._label and self.eject.kind != IN):
+            self._label = label
+            self.cassette.set_label(*self._label_args(title, sub, cover), album or title, year, liked)
 
     def _label_args(self, title, sub, cover):
         fonts = (self.font(32, True), self.font(21), self.font(44, True))

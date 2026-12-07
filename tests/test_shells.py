@@ -298,6 +298,23 @@ def test_a_see_through_inside_made_in_the_background_is_bent_already(tape):
     assert tape.inside.settled and not tape.bending and tape.inside.sizes == tape._sizes(0.3)
 
 
+def test_a_see_through_inside_is_made_in_short_goes_so_the_tape_going_out_keeps_its_frames(tape, monkeypatch):
+    """Made in one go, it held the frames up: on the PC the old tape went out in 43 frames, not 80."""
+    from brick_ui import glass
+
+    from tapedeck import cassette
+
+    goes, rests = [], []
+    real = glass.Bake.work
+    monkeypatch.setattr(glass.Bake, "work", lambda self, ms=3.0: goes.append(ms) or real(self, ms))
+    monkeypatch.setattr(cassette.time, "sleep", lambda s: rests.append(s))
+    tape.prepare("clear", 0.3)
+    tape._making["clear"][0].join()
+    assert len(goes) > 1 and max(goes) <= cassette.MAKE_MS and len(rests) == len(goes) - 1
+    tape.use("clear")
+    assert tape.inside.settled
+
+
 def test_the_tape_screen_keeps_frames_coming_while_a_shell_bends(rig, monkeypatch):
     from tapedeck import cassette
     from tapedeck.power import NORMAL, REELS as PACE
