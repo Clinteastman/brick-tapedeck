@@ -351,6 +351,8 @@ class Cassette:
             try:
                 stills, looks = self._stills_of(spec)
                 looks = looks or self._bender(spec, stills)
+                for inside in looks:  # at the song's place, not its start: a paused tape moves on no frame to get there
+                    inside.packs(self._sizes(progress), self._roll)
                 if shell == self.shell:
                     self._benders = {shell: looks}
                 heap.trim()  # what the change freed (the old tape's looks, the pictures loaded for this one)

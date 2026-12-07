@@ -448,6 +448,27 @@ def test_a_tape_nobody_loaded_ahead_takes_its_kept_looks_from_the_card_not_unben
     assert set(fresh._unbent) == {"clear"} and not fresh.inside.settled
 
 
+def test_looks_made_for_a_song_part_way_through_bend_on_to_its_packs(tape, tmp_path):
+    """Codex: a paused song part way through, its looks from the card: they kept the packs of a song's start, and
+    nothing moved (paused), so the wrong packs showed for good. They bend on to where the song is."""
+    maker = Cassette(ART, 1.0, tmp_path)
+    maker.idle = True
+    maker._stills_of(SPECS["smoked-band"], 0.0, hold=False)
+    paused = Cassette(ART, 1.0, tmp_path)
+    paused.use("smoked-band")
+    paused.prepare("smoked-band", 0.6)
+    paused._making["smoked-band"].join()
+    paused.ripen()
+    assert paused.bending  # so the frames go on (paused, the reels do not turn) until the packs are right
+    screen = pygame.Surface(paused.size, pygame.SRCALPHA)
+    for _ in range(2000):  # what the UI does while it bends: each frame, the windows that changed
+        if not paused.bending:
+            break
+        paused.move(screen, (0, 0), 0.6)
+    assert not paused.bending
+    assert paused.inside.sizes == paused.travel.sizes == paused._sizes(0.6)
+
+
 def test_only_this_tapes_and_the_next_tapes_looks_are_held(tape):
     """Master: memory climbed on a Brick over 20 skips. Each shell's looks hold MBs: only this tape's and the next's
     are held (one made for a song that went is let go; on the card it is kept, so it loads at once if it comes back),
