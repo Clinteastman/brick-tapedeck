@@ -723,6 +723,27 @@ def test_making_shells_not_wanted_yet_stops_while_a_tape_moves(tmp_path, monkeyp
     assert len(goes) > stopped
 
 
+def test_making_shells_not_wanted_yet_loads_nothing_while_a_tape_moves(tmp_path, monkeypatch):
+    """Master: on a new card its loading (glass, pictures), not just its bending, cost a Brick a 160 ms frame as
+    the tape moved."""
+    import threading
+    import time
+
+    from tapedeck import cassette
+
+    loaded, real = [], cassette.make_glass
+    monkeypatch.setattr(cassette, "make_glass", lambda *a: loaded.append(1) or real(*a))
+    tape = Cassette(ART, 1.0, tmp_path)
+    tape.idle = False  # a tape moves
+    maker = threading.Thread(target=tape._stills_of, args=(SPECS["smoked-band"], 0.0, False), daemon=True)
+    maker.start()
+    time.sleep(0.3)
+    assert not loaded and maker.is_alive()
+    tape.idle = True  # home again
+    maker.join(120)
+    assert loaded and not maker.is_alive()
+
+
 @pytest.mark.premake
 def test_a_new_card_makes_this_tape_and_the_next_first(tmp_path, monkeypatch):
     """After an install the card has none kept: this tape's and the next tape's looks are made before the rest."""

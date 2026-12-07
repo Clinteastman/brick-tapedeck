@@ -271,18 +271,29 @@ class Cassette:
             return self._stills[name], None
         pictures = [self._kept.load(art, spec, kind, sizes, self.size) for kind in (REST, TRAVEL)]
         looks = None
+
+        def pause():  # a shell not wanted yet waits while a tape moves or fades, before each step, loading too (on a
+            while not hold and not self.idle and not self._closing:  # new card a load as it moved cost a Brick a
+                time.sleep(0.05)  # 160 ms frame)
+            self._still()
+
         if None in pictures:
-            glass, roll = make_glass(art, spec), self._roll_for(spec)
-            looks = (self._inside(spec, self._pictures_of(spec), None, glass), self._inside(spec, self._pictures_of(spec), self._soft_deck(), glass))
+            pause()
+            glass = make_glass(art, spec)
+            pause()
+            roll, inside_pictures = self._roll_for(spec), self._pictures_of(spec)
+            pause()
+            looks = (self._inside(spec, inside_pictures, None, glass), self._inside(spec, inside_pictures, self._soft_deck(), glass))
             for inside in looks:
+                pause()
                 inside.packs(sizes, roll)
                 while inside.bake.work(MAKE_MS):
                     time.sleep(rest)
-                    while not hold and not self.idle and not self._closing:  # a shell not wanted yet waits while
-                        time.sleep(0.05)  # a tape moves or fades
-                    self._still()
+                    pause()
+            pause()
             pictures = [looks[0].view.copy(), cut_out(looks[1])]
             for kind, picture in zip((REST, TRAVEL), pictures):
+                pause()
                 self._kept.save(art, spec, kind, sizes, picture)
         stills = (Still(pictures[0], sizes), Still(pictures[1], sizes))
         if hold:  # this tape's and the next's only (a tape skipped before it went on is let go)
