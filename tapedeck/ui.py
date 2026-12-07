@@ -22,7 +22,7 @@ from .cassette import Cassette
 from .dottape import AREA as TAPE_AREA
 from .dottape import DotTape, IconTape
 from .covers import Covers
-from .eject import FADE, IN, OUT, Eject
+from .eject import FADE, FAST, IN, OUT, Eject
 from .shelf import ACTIONS, ROWS
 from .voice import IDLE, LISTENING
 
@@ -94,6 +94,8 @@ class UI:
         self._was = app.screen
         self._pressed = 0
         self._old = self._new = None  # the pictures a fade goes between
+        self._song = None  # the song the tape on the deck is for
+        self._swap = False  # the tape going out is to come straight back in with the new song
         self._faded = 0.0
         self._label = None
         self._last_cover = None  # (song, picture) last drawn
@@ -298,6 +300,13 @@ class UI:
         seconds = min(0.1, now - self._frame) if self._frame else 0.0
         self._frame = now
         self._moving_tape(now)
+        a = self.app
+        if a.tape == "real":  # a see-through shell is made in the background as soon as the song is known
+            n = a.deck.now()
+            self.cassette.prepare(a.shell_for("|".join(str(x or "") for x in (n.title or "Nothing playing", n.artist, n.album))), self._progress(n))
+        if self.eject.kind or a.screen != DECK or a.tape != "real" or a.deck.confirm or a.menu:
+            self.cassette.bend(3)  # a see-through shell's inside, bent while it is not on view
+        a.bending = self.cassette.bending
         self.eject.prepare()
         if self.eject.kind == OUT:
             # the deck stays as it was until the tape is out of it
@@ -306,7 +315,16 @@ class UI:
                 if self.app.deck.toast:
                     self._draw_over()  # or it would be behind the tape
                 return [place]
-            self._fade(now)
+            if not self._swap:
+                self._fade(now)
+        if self._swap and not self.eject.kind:  # out with the old song, and straight in with the new
+            if self.app.screen != DECK:
+                self._swap = False
+            elif self.cassette.making:
+                return []  # its see-through shell is still being made: the deck stays empty a moment longer
+            else:
+                self._swap = False
+                self.eject.start(IN, now, FAST)
         sig = self._signature(now)
         changed = sig != self._sig
         if changed:
@@ -358,30 +376,41 @@ class UI:
         self.screen.blit(self._old, (0, 0))
 
     def _moving_tape(self, now):
-        """Take the tape out on the way to the lists, and put one in on the way back. Any press ends it."""
+        """A new song: the old tape comes out of the deck and the new one goes in, quickly. Going to the lists and
+        back is a plain fade, with the tape left in. Any press ends either."""
         a = self.app
         was, self._was = self._was, a.screen
-        moving = self.eject.kind or self._old
-        lost = a.screen not in (DECK, SHELF, SEARCH) or (self.eject.kind and (a.screen == DECK) != (self.eject.kind == IN))
-        lost = lost or (self.eject.kind and a.tape != "real")
-        if moving and (lost or a.presses != self._pressed or a.deck.confirm or a.menu or self._banner()):
+        song, self._song = self._song, self._song_now() if a.screen == DECK else self._song
+        hurry = a.presses != self._pressed or a.deck.confirm or a.menu or self._banner()
+        if (self.eject.kind or self._old) and (hurry or a.screen not in (DECK, SHELF, SEARCH) or (self.eject.kind and (a.screen != DECK or a.tape != "real"))):
             self.eject.stop()
+            self._swap = False
             self._old = self._new = None
             self._sig = None
             return  # somebody in a hurry: straight there, with nothing new started
-        if was == a.screen or not a.tape_moves or a.tape != "real" or a.deck.confirm or self._banner():
-            return
-        kind = OUT if was == DECK and a.screen in (SHELF, SEARCH) else IN if a.screen == DECK and was in (SHELF, SEARCH) else None
-        if kind:
+        if was != a.screen and DECK in (was, a.screen) and {was, a.screen} <= {DECK, SHELF, SEARCH}:
             self._pressed = a.presses
-            if kind == IN and self.eject.ready:
-                self._fade(now)
-            self.eject.start(kind, now + FADE if kind == IN else now)  # it goes in once the deck can be seen
+            self._fade(now)
+            if a.screen == DECK and self._moves() and song != self._song and None not in (song, self._song):
+                self.eject.start(IN, now + FADE, FAST)  # a song chosen in the lists goes in once the deck can be seen
+            return
+        if a.screen == DECK and not self.eject.kind and not self._old and self._moves() and song != self._song and None not in (song, self._song):
+            self._pressed = a.presses
+            self._swap = True
+            self.eject.start(OUT, now, FAST)  # with the old label: the new one is drawn once the tape is out
+
+    def _moves(self):
+        a = self.app
+        return a.tape_moves and a.tape == "real" and self.eject.ready and not (a.deck.confirm or self._banner())
+
+    def _song_now(self):
+        n = self.app.deck.now()
+        return (n.title, n.artist, n.album) if n.title else None
 
     def _signature(self, now):
         a, d = self.app, self.app.deck
         menu = a.menu and (a.menu.title, a.menu.cursor, tuple(words for words, _, _ in a.menu.rows))
-        look = (self.look.name, self.look.preset.name, self.look.dimmer, a.tape)
+        look = (self.look.name, self.look.preset.name, self.look.dimmer, a.tape, a.shell, a.sticker, self.eject.ready)
         base = (menu, a.screen, a.client.state, a.client.refused, d.toast, d.confirm and d.confirm.text, self._local_text(), look)
         if a.screen == DECK:
             n = d.now()
@@ -465,10 +494,16 @@ class UI:
         elif self.app.tape == "icon":
             self.icon.draw(self.p, title, artist, album, liked, cover)
         else:
-            label = (title, artist, album, year, cover, liked)
-            if label != self._label:
+            a = self.app
+            deck = self.eject.deck
+            self.cassette.behind(deck, TAPE_AT)
+            shell = a.shell_for("|".join(str(x or "") for x in (title, artist, album)))
+            label = (shell, a.sticker, title, artist, album, year, cover, liked)
+            if self.cassette.use(shell, a.sticker) or label != self._label:
                 self._label = label
                 self.cassette.set_label(*self._label_args(title, sub, cover), album or title, year, liked)
+            if deck is not None:  # the deck's well round the tape, and through its holes
+                self.screen.blit(deck, (0, 0))
             self.cassette.draw(self.screen, TAPE_AT, progress)
 
     def _label_args(self, title, sub, cover):
@@ -511,8 +546,8 @@ class UI:
             self.cassette.turn(seconds * speed, progress)
             if self.app.tape == "dots":
                 moved += self.dots.move(self.p, self.cassette.angle)
-            else:
-                moved += self.cassette.move(self.screen, TAPE_AT, progress)
+        if self.app.tape == "real" and (speed or self.cassette.bending):  # turning, or a see-through shell bending
+            moved += self.cassette.move(self.screen, TAPE_AT, progress)
         return moved + self._readout(fresh)
 
     def _readout(self, fresh):

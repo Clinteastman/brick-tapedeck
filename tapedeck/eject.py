@@ -24,6 +24,7 @@ SPRUNG = 34  # how far it pops up
 DROP, LAY, PRESS = 0.42, 0.40, 0.20  # going in: down, back, and a push onto the sprockets
 STEEP = 1.7  # held more on edge as it goes in
 FADE = 0.24  # between the deck and the lists
+FAST = 1.6  # how much quicker it goes for a new song
 SEEK = 40  # degrees the sprockets turn to find their place
 CLEAR = 700  # how far it has to go to be out of sight
 AREA = pygame.Rect(0, 0, W, H)
@@ -77,6 +78,7 @@ class Eject:
         self.kind = None
         self._began = 0.0
         self._tape = self._front = None
+        self._speed = 1.0
         # read off the card ahead of time, as it is slow
         threading.Thread(target=self._load, args=(art / "deck" / "deck.jpg",), daemon=True).start()
 
@@ -90,21 +92,27 @@ class Eject:
     def ready(self):
         return bool(self._loaded or self._deck)
 
+    @property
+    def deck(self):
+        """The deck picture, or None while it is still being read."""
+        self.prepare()
+        return self._deck
+
     def prepare(self):
         """Get the picture into the screen's own form, so that starting is quick."""
         if self._loaded:
             self._deck, self._loaded = ready(self._loaded, alpha=False), None
 
-    def start(self, kind, now):
+    def start(self, kind, now, speed=1.0):
         if self.ready:
-            self.kind, self._began, self._front = kind, now, None
+            self.kind, self._began, self._front, self._speed = kind, now, None, speed
 
     def stop(self):
         self.kind = self._tape = self._front = None
 
     def step(self, screen, now, cassette, progress):
         """Draw where it has got to. Returns the place drawn, or None when it is over."""
-        at = stance(self.kind, now - self._began)
+        at = stance(self.kind, (now - self._began) * self._speed)
         if at is None:
             self.stop()
             return None

@@ -1,10 +1,12 @@
 """Which screen is showing and what each button does on it. No drawing here."""
 
 import time
+import zlib
 
 from brick_ui import settings
 
 from . import client as net
+from .cassette import ART, kinds
 from .client import split_base
 from .deck import Deck
 from .likes import Likes
@@ -29,6 +31,9 @@ BRICK = "@brick"
 DECK, SHELF, SEARCH, PLAYERS, OPTIONS = "deck", "shelf", "search", "players", "options"
 SETUP, EXTRAS, DISPLAY = "setup", "extras", "display"
 TAPES = {"real": "Real", "dots": "Dots", "icon": "Icon + cover"}  # the TAPE option: how the tape is drawn
+SHELLS = kinds(ART)  # the SHELL option: the shells there are, and Random, a shell picked by each song
+SHELL_CHOICES = {**SHELLS, "random": "Random"}
+STICKERS = {"art": "Artwork", "real": "Real label"}  # the artwork label on every shell, or each shell's real one
 LIKE = ("Like", None, False)
 TRIAL = 20.0
 
@@ -94,6 +99,7 @@ class App:
         self.option_cursor = 0
         self._player_at = None
         self.quit = False
+        self.bending = False  # the tape screen is bending a see-through shell: keep frames coming
         self._asked_player = False
         self._want_brick = bool(self.local and self.local.on and not self.deck.selected)
         self._clock = clock
@@ -520,13 +526,34 @@ class App:
         chosen = self.state.get("tape")
         return chosen if chosen in TAPES else "real"
 
+    @property
+    def shell(self):
+        """The SHELL option: a shell's name, or "random"."""
+        chosen = self.state.get("shell")
+        return chosen if chosen in SHELL_CHOICES else "random"  # a shell for each song, until one is chosen: Chris
+
+    def shell_for(self, song):
+        """The shell a song's tape is in: the chosen one, or for Random one the song picks (always the same)."""
+        if self.shell != "random":
+            return self.shell
+        names = list(SHELLS)
+        return names[zlib.crc32(song.encode()) % len(names)]
+
+    @property
+    def sticker(self):
+        chosen = self.state.get("sticker")
+        return chosen if chosen in STICKERS else "art"
+
     def display_rows(self):
-        """The Display screen: brick-ui's LOOK, COLOUR and DIMMER, then this app's TAPE and Moving tape."""
+        """The Display screen: brick-ui's LOOK, COLOUR and DIMMER, then this app's TAPE, SHELL, STICKER and Moving
+        tape."""
         shared = settings.rows(self.display)
         return [
             *shared[:3],
             ("TAPE", TAPES[self.tape], "The tape: real, made of dots, or an icon and the cover"),
-            ("Moving tape", "On" if self.tape_moves else "Off", "It comes out of the deck, and goes back in"),
+            ("SHELL", SHELL_CHOICES[self.shell], "The real tape's shell. Random: one for each song"),
+            ("STICKER", STICKERS[self.sticker], "Artwork, or each shell's own real label"),
+            ("Moving tape", "On" if self.tape_moves else "Off", "New song: old tape out, new one in"),
             *shared[3:],
         ]
 
@@ -540,10 +567,14 @@ class App:
             self.show(OPTIONS)
         elif button not in ("a", "left", "right"):
             return
-        elif name == "TAPE":
-            names = list(TAPES)
+        elif name in ("TAPE", "SHELL", "STICKER"):
+            key, choices, now = {
+                "TAPE": ("tape", TAPES, self.tape), "SHELL": ("shell", SHELL_CHOICES, self.shell),
+                "STICKER": ("sticker", STICKERS, self.sticker),
+            }[name]
+            names = list(choices)
             step = -1 if button == "left" else 1
-            self.state.set("tape", names[(names.index(self.tape) + step) % len(names)])
+            self.state.set(key, names[(names.index(now) + step) % len(names)])
         elif name == "Moving tape":
             self.state.set("tape_moves", not self.tape_moves)
         elif settings.press(self.display, settings.ROWS.index(name), button):
@@ -574,7 +605,7 @@ class App:
         busy = held or self._clock() - self.last_press < RECENT or self.deck.cue or self.deck.winding
         if busy or (self.voice and self.voice.state != IDLE):
             return FAST
-        return REELS if self.screen == DECK and self.deck.reel_speed() else NORMAL
+        return REELS if self.screen == DECK and self.deck.reel_speed() or self.bending else NORMAL
 
     def _on_setup(self, button):
         if button == "b":

@@ -1,0 +1,418 @@
+{
+ "shells": [
+  {
+   "name": "black-matte",
+   "file": "03-black-matte",
+   "caption": "Black matte",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "black-ribbed",
+   "file": "04-black-ribbed",
+   "caption": "Black, ribbed",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "navy",
+   "file": "05-navy",
+   "caption": "Navy",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "black",
+   "file": "07-black",
+   "caption": "Black, strip",
+   "window": "standard",
+   "label": "strip",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "grey",
+   "file": "09-grey",
+   "caption": "Grey",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "liner": [
+    150,
+    152,
+    156
+   ]
+  },
+  {
+   "name": "slate",
+   "file": "10-slate",
+   "caption": "Slate",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "white",
+   "file": "11-white",
+   "caption": "Off-white",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "liner": [
+    196,
+    194,
+    188
+   ]
+  },
+  {
+   "name": "red",
+   "file": "14-red",
+   "caption": "Red",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ]
+  },
+  {
+   "name": "smoked-label",
+   "file": "06-smoked-label",
+   "caption": "Smoked, big label",
+   "window": "standard",
+   "label": "art",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ],
+   "glass": {
+    "fresnel": 0.55,
+    "reflect": [
+     200,
+     200,
+     200
+    ],
+    "ghost": 0.2862,
+    "ghost_offset": [
+     3,
+     2
+    ],
+    "blur": 2,
+    "blur_amount": 0.78,
+    "haze": 0.0781,
+    "haze_colour": null,
+    "frost_blur": 0,
+    "frost_haze": 0.06,
+    "sheen_amount": 0.6
+   },
+   "back": "smoked-label-back.jpg",
+   "veil": "smoked-label-veil.png"
+  },
+  {
+   "name": "smoked-band",
+   "file": "15-smoked-band",
+   "caption": "Smoked, clear band",
+   "window": "standard",
+   "label": "strip",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ],
+   "glass": {
+    "fresnel": 0.55,
+    "reflect": [
+     200,
+     200,
+     200
+    ],
+    "ghost": 0.2877,
+    "ghost_offset": [
+     3,
+     2
+    ],
+    "blur": 2,
+    "blur_amount": 0.78,
+    "haze": 0.0785,
+    "haze_colour": null,
+    "frost_blur": 0,
+    "frost_haze": 0.06,
+    "sheen_amount": 0.6
+   },
+   "back": "smoked-label-back.jpg",
+   "veil": "smoked-label-veil.png"
+  },
+  {
+   "name": "smoked-wide",
+   "file": "16-smoked-wide",
+   "caption": "Smoked, wide band",
+   "window": "standard",
+   "label": "strip",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ],
+   "glass": {
+    "fresnel": 0.55,
+    "reflect": [
+     200,
+     200,
+     200
+    ],
+    "ghost": 0.2877,
+    "ghost_offset": [
+     3,
+     2
+    ],
+    "blur": 2,
+    "blur_amount": 0.78,
+    "haze": 0.0785,
+    "haze_colour": null,
+    "frost_blur": 0,
+    "frost_haze": 0.06,
+    "sheen_amount": 0.6
+   },
+   "back": "smoked-label-back.jpg",
+   "veil": "smoked-label-veil.png"
+  },
+  {
+   "name": "smoked-oval",
+   "file": "17-smoked-oval",
+   "caption": "Tinted, oval window",
+   "window": "standard",
+   "label": "strip",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ],
+   "glass": {
+    "fresnel": 0.55,
+    "reflect": [
+     200,
+     200,
+     200
+    ],
+    "ghost": 0.2877,
+    "ghost_offset": [
+     3,
+     2
+    ],
+    "blur": 2,
+    "blur_amount": 0.78,
+    "haze": 0.0785,
+    "haze_colour": null,
+    "frost_blur": 0,
+    "frost_haze": 0.06,
+    "sheen_amount": 0.6
+   },
+   "back": "smoked-oval-back.jpg",
+   "veil": "smoked-oval-veil.png"
+  },
+  {
+   "name": "clear",
+   "file": "18-clear",
+   "caption": "Clear",
+   "window": "standard",
+   "label": "strip",
+   "tape": "brown",
+   "liner": [
+    58,
+    58,
+    62
+   ],
+   "glass": {
+    "fresnel": 0.55,
+    "reflect": [
+     200,
+     200,
+     200
+    ],
+    "ghost": 0.2862,
+    "ghost_offset": [
+     3,
+     2
+    ],
+    "blur": 2,
+    "blur_amount": 0.78,
+    "haze": 0.0651,
+    "haze_colour": [
+     226,
+     230,
+     234
+    ],
+    "frost_blur": 0,
+    "frost_haze": 0.06,
+    "sheen_amount": 0.6
+   },
+   "back": "clear-back.jpg",
+   "veil": "clear-veil.png"
+  },
+  {
+   "name": "clear-band",
+   "file": "19-clear-band",
+   "caption": "Clear, printed band",
+   "window": "standard",
+   "label": "strip",
+   "tape": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ],
+   "glass": {
+    "fresnel": 0.55,
+    "reflect": [
+     200,
+     200,
+     200
+    ],
+    "ghost": 0.2862,
+    "ghost_offset": [
+     3,
+     2
+    ],
+    "blur": 2,
+    "blur_amount": 0.78,
+    "haze": 0.0651,
+    "haze_colour": [
+     226,
+     230,
+     234
+    ],
+    "frost_blur": 0,
+    "frost_haze": 0.06,
+    "sheen_amount": 0.6
+   },
+   "back": "clear-back.jpg",
+   "veil": "clear-veil.png"
+  },
+  {
+   "name": "metal-figure8",
+   "file": "20-metal-figure8",
+   "caption": "Metal, figure-8 view",
+   "window": "standard",
+   "label": "strip",
+   "tape": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ],
+   "glass": {
+    "fresnel": 0.55,
+    "reflect": [
+     200,
+     200,
+     200
+    ],
+    "ghost": 0.2877,
+    "ghost_offset": [
+     3,
+     2
+    ],
+    "blur": 2,
+    "blur_amount": 0.78,
+    "haze": 0.0654,
+    "haze_colour": null,
+    "frost_blur": 0,
+    "frost_haze": 0.06,
+    "sheen_amount": 0.6
+   },
+   "back": "metal-figure8-back.jpg",
+   "veil": "metal-figure8-veil.png",
+   "strip": "low"
+  },
+  {
+   "name": "metal-view",
+   "file": "21-metal-view",
+   "caption": "Metal, clear face",
+   "window": "standard",
+   "label": "strip",
+   "tape": "black",
+   "liner": [
+    58,
+    58,
+    62
+   ],
+   "glass": {
+    "fresnel": 0.55,
+    "reflect": [
+     200,
+     200,
+     200
+    ],
+    "ghost": 0.2877,
+    "ghost_offset": [
+     3,
+     2
+    ],
+    "blur": 2,
+    "blur_amount": 0.78,
+    "haze": 0.0654,
+    "haze_colour": null,
+    "frost_blur": 0,
+    "frost_haze": 0.06,
+    "sheen_amount": 0.6
+   },
+   "back": "metal-figure8-back.jpg",
+   "veil": "metal-figure8-veil.png",
+   "strip": "low"
+  }
+ ],
+ "windows": {
+  "standard": [
+   380,
+   203,
+   236,
+   124
+  ]
+ },
+ "strip": [
+  150,
+  56,
+  842,
+  116
+ ],
+ "low_strip": [
+  232,
+  352,
+  760,
+  414
+ ]
+}
