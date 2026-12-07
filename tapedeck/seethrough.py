@@ -44,15 +44,18 @@ class Inside:
     """One see-through shell's inside. view is what shows through it at rest (the bent back and packs); work()
     bends a little more of it and returns the places that changed."""
 
-    def __init__(self, folder, spec, reels):
-        settings = dict(spec["glass"])
+    def __init__(self, folder, spec, reels, bent=True):
+        """bent False: no glass, quick to make (the slow part is the glass), and the view is the back unbent."""
         load = lambda name: pygame.image.load(str(folder / "glass" / name))  # noqa: E731
-        maps = {m: load(f"{spec['name']}-{m}.png") for m in MAPS}
-        for key in ("reflect", "ghost_offset", "haze_colour"):
-            if settings.get(key) is not None:
-                settings[key] = tuple(settings[key])
-        self.glass = glass.Glass(shift=maps["shift"], thickness=maps["thickness"], fresnel_map=maps["fresnel"],
-                                 frost=maps["frost"], sheen=maps["sheen"], **settings)
+        self.glass = None
+        if bent:
+            settings = dict(spec["glass"])
+            maps = {m: load(f"{spec['name']}-{m}.png") for m in MAPS}
+            for key in ("reflect", "ghost_offset", "haze_colour"):
+                if settings.get(key) is not None:
+                    settings[key] = tuple(settings[key])
+            self.glass = glass.Glass(shift=maps["shift"], thickness=maps["thickness"], fresnel_map=maps["fresnel"],
+                                     frost=maps["frost"], sheen=maps["sheen"], **settings)
         self.back = ready(load(spec["back"]), alpha=False)
         self.veil = ready(load(spec["veil"]))  # the back, over a deck that moves
         self.reels = reels
@@ -61,10 +64,11 @@ class Inside:
         self._shades = {}
         self.sizes = None
         self.bake = None
+        self._fresh = []  # unbent: the places drawn again since work() last said
 
     @property
     def view(self):
-        return self.bake.surface
+        return self.bake.surface if self.bake is not None else self.behind
 
     @property
     def settled(self):
@@ -82,7 +86,9 @@ class Inside:
         for place in places if old is not None else [self.behind.get_rect()]:
             self.behind.blit(self.back, place, place)
         self.draw_packs(self.behind, sizes, roll)
-        if self.bake is None:
+        if self.glass is None:
+            self._fresh += places if old is not None else [self.behind.get_rect()]
+        elif self.bake is None:
             self.bake = self.glass.bake(self.behind)
         else:
             for i, place in enumerate(places):
@@ -155,7 +161,8 @@ class Inside:
     def work(self, ms):
         """Bend for up to about ms. Returns the places (on the tape) whose view changed."""
         if self.bake is None:
-            return []
+            out, self._fresh = self._fresh, []
+            return out
         if self.bake.busy:
             self.bake.work(ms)
         return self.bake.take_changes()

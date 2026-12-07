@@ -33,6 +33,7 @@ SCALE = 1.0  # the art's own size, which fills the screen's width
 HOME = 0.17  # seconds into insert.wav of its click, the tape pressed home
 TAPE_AT = (16, 10)
 COVER_WAIT = 1.0  # seconds the empty deck waits for a new song's cover, so the tape goes in with its art
+LAND = 0.15  # seconds a see-through tape takes to fade into its bent look: once home, or once it is made
 LEFT, RIGHT = 40, 984
 RULER = 612
 LOGO = "logo"
@@ -105,7 +106,7 @@ class UI:
         self._song = None  # the song the tape on the deck is for
         self._swap = False  # the tape going out is to come straight back in with the new song
         self._waited = None  # when the deck, empty, began to wait for the new song's cover
-        self._faded = 0.0
+        self._faded, self._fading = 0.0, FADE
         self._label = None
         self._last_cover = None  # (song, picture) last drawn
         app.colour_of = self._colour_of
@@ -318,9 +319,12 @@ class UI:
         self._frame = now
         now = self._moving_tape(now)  # later, if the new tape had to be made first
         a = self.app
-        if a.tape == "real":  # a see-through shell is made in the background as soon as the song is known
+        if a.tape == "real" and not self.eject.kind and not self._swap:  # a see-through shell's bent inside is made
+            # in the background once the tape is home (made as it moved, it cost the slide its frames on a Brick)
             n = a.deck.now()
             self.cassette.prepare(a.shell_for("|".join(str(x or "") for x in (n.title or "Nothing playing", n.artist, n.album))), self._progress(n))
+            if a.screen == DECK and self.cassette.ripen():  # made: it fades into its bent look
+                self._fade(now, LAND)
         if self.eject.kind or a.screen != DECK or a.tape != "real" or a.deck.confirm or a.menu:
             self.cassette.bend(3)  # a see-through shell's inside, bent while it is not on view
         a.bending = self.cassette.bending
@@ -337,8 +341,8 @@ class UI:
         if self._swap and not self.eject.kind:  # out with the old song, and straight in with the new
             if self.app.screen != DECK:
                 self._swap = False
-            elif self.cassette.making or self._cover_coming(now):
-                return []  # its see-through shell or its cover is still coming: the deck stays empty a moment longer
+            elif self._cover_coming(now):
+                return []  # its cover is still coming: the deck stays empty a moment longer
             else:
                 self._swap, self._waited = False, None
                 tape = self._new_tape()  # slow on a Brick, so made before the clock starts, or the slide would skip
@@ -369,6 +373,8 @@ class UI:
                 if self.app.deck.toast:
                     self._draw_over()  # or it would be behind the tape
                 return changed or [place, *readout]
+            if self.cassette.inside:  # a see-through tape, home: from its unbent slide into its look at rest
+                self._fade(now, LAND)
             self._sig = None  # all of it again, to be sure
             return self.draw()
         if self.app.screen == DECK and not (self.app.deck.confirm or self.app.menu or self._banner()):
@@ -378,16 +384,16 @@ class UI:
             return True
         return changed or places
 
-    def _fade(self, now):
+    def _fade(self, now, seconds=FADE):
         """From what is on the screen now to whatever is drawn next."""
-        self._old, self._new, self._faded = self.screen.copy(), None, now
+        self._old, self._new, self._faded, self._fading = self.screen.copy(), None, now, seconds
         self._sig = None
 
     def _blend(self, now, changed):
         if changed or not self._new:
             self._new = self.screen.copy()
         self.screen.blit(self._new, (0, 0))
-        left = 1 - (now - self._faded) / FADE
+        left = 1 - (now - self._faded) / self._fading
         if left <= 0:
             self._old = self._new = None
             return
@@ -421,7 +427,9 @@ class UI:
         if a.screen == DECK and not self.eject.kind and not self._old and self._moves() and song != self._song and None not in (song, self._song):
             self._pressed = a.presses
             self._swap, self._waited = True, None
-            self._move_tape(OUT, now, now)  # with the old label: the new one is drawn once the tape is out
+            tape = self.cassette.front, self.cassette.whole(self._progress(a.deck.now()))  # made before the clock starts
+            now = self._clock()
+            self._move_tape(OUT, now, now, tape)  # with the old label: the new one is drawn once the tape is out
         return now
 
     def _new_tape(self):

@@ -477,3 +477,16 @@ def test_a_cover_that_comes_as_the_tape_goes_in_goes_on_once_it_is_home(rig, ui,
     ui.draw()
     ui.draw()
     assert ui.eject.kind is None and len(made) == 1  # home, then the cover
+
+
+def test_the_old_tape_is_made_ready_before_it_starts_to_come_out(rig, ui, monkeypatch):
+    """Its picture took ~90 ms on a Brick in the first frame of the way out."""
+    real = ui.cassette.whole
+
+    def whole(progress):
+        ui.now[0] += 0.1
+        return real(progress)
+
+    monkeypatch.setattr(ui.cassette, "whole", whole)
+    new_song(rig, ui)
+    assert ui.eject.kind == OUT and ui.eject._began == ui.now[0]

@@ -35,7 +35,7 @@ RED, CREAM, INK = (196, 64, 52), (240, 232, 214), (38, 34, 32)
 ORIGINAL = "original"  # the app's first tape, SideB's drawn shell
 PHOTO_HOLE = 64  # half the square round a photo shell's hub hole (the hole is 62 across the middle)
 PEN = (34, 44, 110)  # the ink the song is written on a strip in
-MAKE_MS, MAKE_REST = 4, 0.004  # a background make bends in goes of 4 ms, with 4 ms between for the frames
+MAKE_MS, MAKE_REST = 12, 0.003  # a background make bends in goes of 12 ms, with 3 ms between for the frames
 BEND_MS, FIRST_MS = 8, 8  # ms a frame of bending: a pack step is about 250 ms of it on the Brick, so at 3 the packs fell behind
 
 
@@ -82,6 +82,7 @@ class Cassette:
         self._behind = None  # (deck picture, where the tape's top left is on it): what the holes show
         self._insides = {}  # shell name: a see-through shell's inside, kept for a shell or two
         self._making = {}  # shell name: (the thread making its inside, [the inside when made])
+        self._unbent = {}  # shell name: a see-through shell's inside, unbent, used until its bent one is made
         self._bodies = {}  # the last see-through shell's shape
         self.inside = None
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
@@ -150,28 +151,50 @@ class Cassette:
         return self._fronts[spec["name"]]
 
     def _inside_for(self, spec):
-        """A see-through shell's inside: made once, kept for a shell or two. Making one takes about a second on the
-        Brick, so prepare() starts it in the background as soon as the shell is known."""
+        """A see-through shell's inside, bent if one has been made (made once, kept for a shell or two), else unbent
+        for now: bending takes about a second on the Brick, so prepare() makes it in the background once the tape
+        is home, and ripen() puts it in when it is ready."""
         name = spec["name"]
-        made = None
-        if name in self._making:
-            thread, out = self._making.pop(name)
-            thread.join()
-            made = out[0] if out else None
-        if name not in self._insides:
-            if len(self._insides) > 1:
-                self._insides = {k: v for k, v in self._insides.items() if v is self.inside}
-            self._insides[name] = made or self._make_inside(spec)
-        return self._insides[name]
+        self._collect()
+        if name in self._insides:
+            return self._insides[name]
+        if name not in self._unbent:
+            if len(self._unbent) > 2:
+                self._unbent.clear()
+            self._unbent[name] = self._make_inside(spec, bent=False)
+        return self._unbent[name]
 
-    def _make_inside(self, spec):
-        return Inside(self._folder / "shells", spec, [(self._s(x), self._s(y)) for x, y in REELS])
+    def _collect(self):
+        """Keep the insides made in the background, a shell or two of them."""
+        for name, (thread, out) in list(self._making.items()):
+            if not thread.is_alive():
+                self._making.pop(name)
+                if out:
+                    if len(self._insides) > 1:
+                        self._insides = {k: v for k, v in self._insides.items() if v is self.inside}
+                    self._insides[name] = out[0]
+
+    def ripen(self):
+        """Put in this shell's bent inside if it has been made since. Returns whether it was: the look then changes."""
+        if self.inside is None or self.inside.glass is not None:
+            return False
+        self._collect()
+        made = self._insides.get(self.shell)
+        if made is None:
+            return False
+        self.inside = made
+        self._spun, self._shown = {}, [None, None, None]
+        return True
+
+    def _make_inside(self, spec, bent=True):
+        return Inside(self._folder / "shells", spec, [(self._s(x), self._s(y)) for x, y in REELS], bent)
 
     def prepare(self, shell, progress=0.0):
-        """The tape is about to go in this shell: start making its inside now, in the background, bent with the
-        packs as they are at `progress`, so that it slides in looking as it will at rest (most of it is loading
-        pictures, blits and numpy, which let the frames go on). One is made at a time, and one made for a shell
-        that is no longer wanted (the song changed again) is let go, so they do not pile up."""
+        """The tape is home in this shell: make its bent inside in the background, with the packs as they are at
+        `progress` (most of it is loading pictures, blits and numpy, which let the frames go on). One is made at a
+        time, and one made for a shell that is no longer wanted (the song changed again) is let go, so they do not
+        pile up."""
+        self._collect()
         self._making = {k: v for k, v in self._making.items() if k == shell or v[0].is_alive()}
         spec = self._specs.get(shell)
         if not spec or not spec.get("glass") or shell in self._insides or self._making:
@@ -185,7 +208,7 @@ class Cassette:
                 inside = self._make_inside(spec)
                 pack = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['tape']}.png")))
                 inside.packs(sizes, lambda size: pygame.transform.smoothscale(pack, (size, size)))
-                while inside.bake.work(MAKE_MS):  # in short goes, so the tape going out keeps its frames
+                while inside.bake.work(MAKE_MS):  # in short goes, so the reels keep their frames
                     time.sleep(MAKE_REST)
                 out.append(inside)
             except Exception:  # made again in the foreground, where an error shows
@@ -197,8 +220,7 @@ class Cassette:
 
     @property
     def making(self):
-        """An inside is being made in the background: the tape waits out of the deck until it is (or putting it in
-        would wait for it, about a second on the Brick, with the tape stuck mid-slide)."""
+        """An inside is being made in the background."""
         return any(thread.is_alive() for thread, _ in self._making.values())
 
     @property
@@ -439,20 +461,15 @@ class Cassette:
         return int(self.angle[i] * FRAMES / 360) % FRAMES
 
     def whole(self, progress):
-        """The tape by itself, with holes where the sprockets go."""
+        """The tape by itself, as it moves, with holes where the sprockets go. A see-through one is not bent: its
+        veil lets the deck show through from where the tape is at each moment, as the deck stays put and the tape
+        moves (bent, the deck at rest went with it). The bent look fades in once it is home."""
         out = pygame.Surface(self.size, pygame.SRCALPHA)
-        if self.inside:  # bent, as at rest, the deck in the hubs moving. prepare() has bent it ahead; a pack that has
-            # grown since is bent again at rest, a little a frame, not here (that took 0.5 s on the Brick)
-            if not self.inside.settled:  # made here, not ahead: bent now, once
-                self.inside.packs(self._sizes(progress), self._roll)
-                self.inside.bake.finish()
-            for place in self.inside.bake.take_changes():
-                self._stale(place)
-            out.blit(self.inside.view, (0, 0))
+        if self.inside:
+            out.fill((0, 0, 0, 0))
+            out.blit(self.inside.veil, (0, 0))
+            self.inside.draw_packs(out, self._sizes(progress), self._roll, self.inside.veil)
             out.blit(self._body(), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)  # nothing past the shell's edge
-            for (cx, cy), hub in zip(self.inside.reels, self.inside.hubs(self.inside.veil)):
-                pygame.draw.circle(out, (0, 0, 0, 0), (cx, cy), hub.get_width() // 2)
-                out.blit(hub, hub.get_rect(center=(cx, cy)))
         for i, (cx, cy) in enumerate(REELS):
             spool = self._wheel("spool", self._frame(i))
             out.blit(spool, spool.get_rect(center=(self._s(cx), self._s(cy))))
