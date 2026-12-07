@@ -70,6 +70,7 @@ class App:
         self.display = display or settings.Settings("tapedeck", state.path.parent / "brick-ui.json")
         self.look = self.display.look()
         self.section = "music"  # the section open on the SECTION screen
+        self._setup_back = DECK  # where B goes from the settings page
         self.section_cursor = 0
         self.shell_cursor = 0
         self.local = local if local and local.installed else None
@@ -399,7 +400,9 @@ class App:
         asker("music/artists/library_items")
         asker("music/albums/library_items")
 
-    def open_setup(self):
+    def open_setup(self, back=DECK):
+        """The settings page; B goes back to where it was opened from (the tape, or the Options page)."""
+        self._setup_back = back
         self.setup.open()
         self.show(SETUP)
 
@@ -713,7 +716,7 @@ class App:
 
     def _on_setup(self, button):
         if button == "b":
-            self.show(DECK)
+            self.show(self._setup_back)
         elif button == "a" and (not self.setup.open_now or self.setup.locked):
             self.setup.close()
             self.setup.open()
@@ -866,7 +869,7 @@ class App:
         elif button != "a":
             return
         elif key == "server":
-            self.open_setup()
+            self.open_setup(OPTIONS)
         elif key == "extras":
             self.show(EXTRAS)
         else:
