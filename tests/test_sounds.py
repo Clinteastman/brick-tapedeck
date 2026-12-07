@@ -5,7 +5,7 @@ import pygame
 import pytest
 
 from tapedeck import sounds as sounds_module
-from tapedeck.app import DECK, SHELF
+from tapedeck.app import DECK, SHELF, SOUND_LOOK
 from tapedeck.sounds import NAMES, Sounds
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -355,3 +355,39 @@ def test_key_sounds_use_the_usual_output_when_no_sound_out_is_chosen(heard):
 
 def test_no_key_sounds_row_without_sounds(rig):
     assert "Key sounds" not in [row[0] for row in rig.app.option_rows()]
+
+
+def test_with_the_bricks_player_off_it_looks_for_the_sound_out_now_and_then(heard):
+    rig, _ = heard
+    clock = Clock()
+    rig.app._clock = clock
+    rig.app._local = Local(DONGLE, False)  # chosen, but not plugged in yet
+    rig.app._local.on = False
+    rig.app._sound_look_due = 0.0
+    rig.app.tick()
+    rig.app.tick()
+    assert rig.app._local.looked == 1 and rig.app.sounds.device == ""
+    rig.app._local.here = True  # plugged in: the next look sees it
+    clock.now += SOUND_LOOK
+    rig.app.tick()
+    assert rig.app._local.looked == 2 and rig.app.sounds.device == DONGLE
+
+
+def test_with_the_bricks_player_on_it_leaves_the_looking_to_the_player(heard):
+    rig, _ = heard
+    rig.app._local = Local(DONGLE, True)
+    rig.app._local.on = True
+    rig.app._sound_look_due = 0.0
+    rig.app.tick()
+    assert rig.app._local.looked == 0
+
+
+def test_no_sound_out_chosen_or_key_sounds_off_means_no_looking(heard):
+    rig, _ = heard
+    rig.app._local = Local("", False)
+    rig.app._sound_look_due = 0.0
+    rig.app.tick()
+    rig.app.state.set("key_sounds", False)
+    rig.app._local.output = DONGLE
+    rig.app.tick()
+    assert rig.app._local.looked == 0

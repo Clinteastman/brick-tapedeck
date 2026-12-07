@@ -27,6 +27,7 @@ UNDUCK_AGAIN = 3.0
 LINE_UP = 25  # songs queued behind the one chosen
 LINK_CHECK = 10.0
 HOME_CHECK = 60.0
+SOUND_LOOK = 7.5  # seconds between looks for the Sound out, for the key sounds, while the Brick's player is off
 BRICK = "@brick"
 DECK, SHELF, SEARCH, PLAYERS, OPTIONS = "deck", "shelf", "search", "players", "options"
 SETUP, EXTRAS, DISPLAY = "setup", "extras", "display"
@@ -56,6 +57,7 @@ class App:
         self.client, self.config, self.state = client, config, state
         self.sounds = sounds
         self._whirring = False  # while the reels wind
+        self._sound_look_due = 0.0  # when to look again for a Sound out plugged in (or pulled out)
         # LOOK, COLOUR and DIMMER, shared by the Brick apps (brick-ui); away from the Brick, kept with the state
         self.display = display or settings.Settings("tapedeck", state.path.parent / "brick-ui.json")
         self.look = self.display.look()
@@ -127,6 +129,7 @@ class App:
     def tick(self):
         self.check_wake()
         if self.sounds:
+            self._look_for_sound_out()
             self.sounds.use(self._sound_out())
             self.sounds.tick()
             if self._whirring and (not self.deck.winding or self.screen != DECK):
@@ -512,6 +515,16 @@ class App:
         if not self.sounds:
             return []
         return [("Key sounds", "On" if self.key_sounds else "Off", "A clunk from each key, and a whirr as it winds")]
+
+    def _look_for_sound_out(self):
+        """While the Brick's player is on, it looks for its Sound out itself. While it is off, look
+        now and then, so the key sounds move to the dongle when it is plugged in."""
+        local = self._local
+        if not (self.key_sounds and local is not None and local.output) or getattr(local, "on", False):
+            return
+        if self._clock() >= self._sound_look_due:
+            self._sound_look_due = self._clock() + SOUND_LOOK
+            local.look()  # in the background
 
     def _sound_out(self):
         """Where the key sounds go: the Brick's own Sound out while it is plugged in, else the usual one."""
