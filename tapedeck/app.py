@@ -27,6 +27,7 @@ UNDUCK_AGAIN = 3.0
 LINE_UP = 25  # songs queued behind the one chosen
 LINK_CHECK = 10.0
 HOME_CHECK = 60.0
+KEY_VOLUME_TOP = 10  # Key volume goes 1 to 10; 10 is the recordings as they are, as before it could be set
 SOUND_LOOK = 7.5  # seconds between looks for the Sound out, for the key sounds, while the Brick's player is off
 BRICK = "@brick"
 DECK, SHELF, SEARCH, PLAYERS, OPTIONS = "deck", "shelf", "search", "players", "options"
@@ -142,6 +143,7 @@ class App:
         if self.sounds:
             self._look_for_sound_out()
             self.sounds.use(self._sound_out())
+            self.sounds.loudness(self.key_volume / KEY_VOLUME_TOP)
             self.sounds.tick()
             if self._whirring and (not self.deck.winding or self.screen != DECK):
                 self._whirring = False
@@ -552,7 +554,16 @@ class App:
     def _key_sounds_row(self):
         if not self.sounds:
             return []
-        return [("Key sounds", "On" if self.key_sounds else "Off", "A clunk from each key, and a whirr as it winds")]
+        return [
+            ("Key sounds", "On" if self.key_sounds else "Off", "A clunk from each key, and a whirr as it winds"),
+            ("Key volume", "%d of %d" % (self.key_volume, KEY_VOLUME_TOP),
+             "%d is loudest. Only the key sounds, not the music" % KEY_VOLUME_TOP),
+        ]
+
+    @property
+    def key_volume(self):
+        level = self.state.get("key_volume", KEY_VOLUME_TOP)
+        return level if type(level) is int and 1 <= level <= KEY_VOLUME_TOP else KEY_VOLUME_TOP
 
     def _look_for_sound_out(self):
         """While the Brick's player is on, it looks for its Sound out itself. While it is off, look
@@ -673,6 +684,11 @@ class App:
             if not self.key_sounds:
                 self._whirring = False
                 self.sounds.hush()
+        elif name == "Key volume":
+            step = -1 if button == "left" else 1
+            self.state.set("key_volume", (self.key_volume - 1 + step) % KEY_VOLUME_TOP + 1)
+            self.sounds.loudness(self.key_volume / KEY_VOLUME_TOP)
+            self.sound("play")  # so it can be heard how loud they are now
         elif settings.press_row(self.display, name, button):
             self.look = self.display.apply(self.look)
 

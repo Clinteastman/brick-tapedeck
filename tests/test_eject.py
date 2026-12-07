@@ -332,6 +332,9 @@ class Heard:
     def use(self, device):
         pass
 
+    def loudness(self, level):
+        pass
+
     def tick(self):
         pass
 
