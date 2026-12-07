@@ -331,6 +331,9 @@ class Heard:
     def play(self, name, delay=0.0):
         self.played.append((name, delay))
 
+    def drop(self, name):
+        self.played = [(n, d) for n, d in self.played if n != name]
+
     def use(self, device):
         pass
 
@@ -372,3 +375,23 @@ def test_a_tape_that_does_not_move_makes_no_sound(rig, ui):
     rig.app.state.set("tape_moves", False)
     new_song(rig, ui)
     assert rig.app.sounds.played == []
+
+
+def test_a_press_as_the_new_tape_goes_in_drops_its_click(rig, ui):
+    rig.app.sounds = Heard()
+    new_song(rig, ui)
+    ui.now[0] += OUT_TIME + 0.01
+    ui.draw()
+    assert rig.app.sounds.played[-1][0] == "insert"
+    press(rig, ui, "start")  # before it is home
+    assert ui.eject.kind is None and rig.app.sounds.played == [("eject", 0.0)]
+
+
+def test_a_press_in_the_fade_drops_the_click_to_come(rig, ui):
+    listed(rig, ui)
+    rig.app.sounds = Heard()
+    new_song(rig)
+    press(rig, ui, "start")
+    assert rig.app.sounds.played[-1][0] == "insert"
+    press(rig, ui, "b")
+    assert ui.eject.kind is None and rig.app.sounds.played == []

@@ -385,6 +385,7 @@ class UI:
         hurry = a.presses != self._pressed or a.deck.confirm or a.menu or self._banner()
         if (self.eject.kind or self._old) and (hurry or a.screen not in (DECK, SHELF, SEARCH) or (self.eject.kind and (a.screen != DECK or a.tape != "real"))):
             self.eject.stop()
+            self.app.unsound("insert")  # its click was to come as the tape went home
             self._swap = False
             self._old = self._new = None
             self._sig = None

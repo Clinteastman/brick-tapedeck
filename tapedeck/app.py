@@ -538,6 +538,11 @@ class App:
         if self.sounds and self.key_sounds:
             self.sounds.play(name, delay)
 
+    def unsound(self, name):
+        """A key sound still to come is not wanted after all."""
+        if self.sounds:
+            self.sounds.drop(name)
+
     def _whirr(self, button):
         """Whirr while the reels wind: from the press until the wind is done, as they turn."""
         if self.sounds and self.key_sounds:

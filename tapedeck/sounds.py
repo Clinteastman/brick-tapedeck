@@ -82,6 +82,10 @@ class Sounds:
         if sound:
             sound.play()
 
+    def drop(self, name):
+        """Forget this one if it is still waiting to play."""
+        self._later = [(when, later) for when, later in self._later if later != name]
+
     def wind(self, name):
         """Whirr round and round, until unwind. The other way stops the first."""
         if self.winding and self.winding[0] == name:
