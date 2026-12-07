@@ -40,8 +40,14 @@ def main():
     parser.add_argument("--play", action="store_true", help="with --fake, start with music playing")
     parser.add_argument("--look", help="with --fake, start in this look (plain, vfd, dotmatrix), for speed checks")
     parser.add_argument("--tape", help="with --fake, draw the tape this way (real, dots, icon)")
+    parser.add_argument("--premake", action="store_true",
+                        help="make and keep the see-through shells' looks, then stop (for an install, with it closed)")
     opts = parser.parse_args()
     heap.tame()  # before the threads start
+    if opts.premake:
+        from tapedeck import warm
+
+        sys.exit(warm.premake(HERE / "art", HERE / "cache"))  # next to state.json, where the app keeps them
 
     config, fake, temp = Config(HERE), None, None
     token, folder = config.token(), HERE

@@ -450,7 +450,7 @@ def test_a_see_through_tape_fades_into_its_travel_look_goes_out_and_in_in_it_the
     rest = ui.screen.copy()
     new_song(rig, ui)
     assert ui.eject.kind == OUT and ui._old and ui._fading == TURN  # fading into its travel look, not moving yet
-    assert ui._later and ui.cassette._ahead_key is None  # the new tape loads once the old has faded, not as it fades
+    assert ui._later and ui.cassette._ahead_key  # loaded as it sat, so it is ready now; nothing is loaded as it fades
     tape = lambda: pygame.image.tobytes(ui.screen.subsurface(pygame.Rect(TAPE_AT, ui.cassette.size)), "RGB")  # noqa: E731
     seen = [pygame.image.tobytes(rest.subsurface(pygame.Rect(TAPE_AT, ui.cassette.size)), "RGB")]
     start, steps, real = ui._faded, [], ui.eject.step
@@ -557,6 +557,40 @@ def test_the_kept_looks_are_next_to_the_state_not_in_the_code_an_install_replace
     assert ui.cassette._kept.folder == rig.app.state.path.parent / "cache"
     gitignore = (Path(__file__).parent.parent / ".gitignore").read_text().split()
     assert "cache/" in gitignore
+
+
+def test_an_install_can_make_all_the_looks_with_no_screen_and_the_app_only_loads_them(tmp_path, monkeypatch):
+    """main.py --premake, run by an install with Tape Deck closed: its first run has them all, and none go in plain."""
+    from brick_ui import glass
+
+    from tapedeck import pixels, warm
+    from tapedeck.ui import SCALE
+
+    monkeypatch.setattr(pixels, "FRAME", None)
+    pygame.display.quit()  # no screen, as on a Brick with the app closed
+    said = []
+    assert warm.premake(ART, tmp_path / "warm", said.append) == 0
+    pygame.display.init()  # made as the app makes them (the GPU path's layout): the same to the byte
+    monkeypatch.setattr(pixels, "FRAME", pygame.Surface((1024, 768), pygame.SRCALPHA, 32))
+    app = Cassette(ART, SCALE, tmp_path / "app")
+    app.idle = True
+    spec, sizes = SPECS["smoked-band"], app._sizes(0.0)
+    app._stills_of(spec, 0.0, hold=False)
+    for kind, form in (("rest", "RGB"), ("travel", "RGBA")):
+        made = [Cassette(ART, SCALE, tmp_path / d)._kept.load(ART / "shells", spec, kind, sizes, app.size) for d in ("warm", "app")]
+        assert pygame.image.tobytes(made[0], form) == pygame.image.tobytes(made[1], form), kind
+    tmp_path = tmp_path / "warm"
+    assert said[-1].startswith(f"premake: {len(SEE)} made, 0 failed")
+    for name in SEE:
+        assert [len(list(tmp_path.glob(f"{name}-{kind}-*.look"))) for kind in ("rest", "travel")] == [1, 1], name
+    assert warm.premake(ART, tmp_path, said.append) == 0 and said[-1].startswith("premake: 0 made")  # once only
+    bends = []
+    real = glass.Bake.work
+    monkeypatch.setattr(glass.Bake, "work", lambda self, ms=3.0: bends.append(ms) or real(self, ms))
+    tape = Cassette(ART, SCALE, tmp_path)
+    for name in SEE:
+        tape._stills_of(SPECS[name])
+    assert not bends  # all loaded, none bent again
 
 
 @pytest.mark.premake
@@ -680,7 +714,8 @@ def test_the_queue_says_which_song_is_coming(rig):
     assert title and title != rig.app.deck.now().title
 
 
-def test_the_next_tape_starts_loading_ten_seconds_before_the_song_ends(rig, monkeypatch):
+def test_the_next_tape_loads_once_this_one_is_settled_and_again_near_the_end(rig, monkeypatch):
+    """So that a skip has it ready: loaded as the old tape went out, it cost the slide its frames on a Brick."""
     from tapedeck.deck import NowPlaying
     from tapedeck.ui import AHEAD, H, UI, W
 
@@ -696,9 +731,16 @@ def test_the_next_tape_starts_loading_ten_seconds_before_the_song_ends(rig, monk
     left = [AHEAD + 5]
     monkeypatch.setattr(rig.app.deck, "now", lambda: NowPlaying(title=playing.title, artist=playing.artist, album=playing.album,
                                                                  duration=200.0, elapsed=200.0 - left[0], state="playing"))
+    making = [True]
+    monkeypatch.setattr(type(ui.cassette), "making", property(lambda self: making[0]))
     ui.draw()
-    assert asked == []
-    left[0] = AHEAD - 1
+    assert asked == []  # this tape's looks are still being made
+    making[0] = False
     ui.draw()
     title, artist, album, year = rig.app.deck.coming()
     assert asked and asked[-1] == (rig.app.shell_for(f"{title}|{artist}|{album}"), rig.app.sticker, album or title, year)
+    asked.clear()
+    making[0] = True
+    left[0] = AHEAD - 1
+    ui.draw()
+    assert asked  # near the end, whatever else is going on

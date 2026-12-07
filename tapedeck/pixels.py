@@ -16,7 +16,12 @@ def ready(surf, alpha=True):
         return surf.convert_alpha() if alpha else surf.convert()
     if FRAME is None:
         return surf
-    out = surf.convert(FRAME)
+    if pygame.display.get_init():
+        out = surf.convert(FRAME)
+    else:  # no screen at all (an install making the looks): the frame's layout all the same, its values copied
+        out = pygame.Surface(surf.get_size(), FRAME.get_flags() & pygame.SRCALPHA, FRAME)
+        out.fill(0)
+        out.blit(surf, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
     if alpha and not out.get_flags() & pygame.SRCALPHA:
         # a picture with no alpha of its own (a JPEG) still gets room for some, and blends where it has it
         keep = pygame.Surface(out.get_size(), pygame.SRCALPHA, 32)
