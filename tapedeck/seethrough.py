@@ -5,9 +5,18 @@ coloured by the plastic, the walls, posts, rollers and pad), its veil (the same,
 its glass maps. Here the packs and the tape are drawn on the back, and brick_ui.glass bends the lot through the
 shell, a few ms a frame, or all at once in the background before the tape goes in. When a pack grows, only its part
 is drawn and bent again.
+
+A see-through tape has two looks, both bent: at rest, the deck behind it as it is; and as it moves (its travel look),
+its plastic over a soft, dark deck, so nothing sharp of the deck seems to go with it. Bending a look takes about a
+second on a Brick, so each is kept on the card (Kept) once made, and loads in a moment after that.
 """
 
+import json
 import math
+import os
+import struct
+import zlib
+from pathlib import Path
 
 import pygame
 
@@ -22,6 +31,9 @@ BROWN, GLINT = (70, 52, 40), (120, 96, 76)
 SHADE = 14  # how far a pack's soft shade reaches past it, and its offset below right
 MAPS = ("shift", "thickness", "fresnel", "frost", "sheen")
 HUB = 60  # a pack is wound on the hub: inside this the hole shows the back (the deck), as with the solid shells
+REST, TRAVEL = "rest", "travel"  # the two looks
+SOFT, DIM = 24, (104, 104, 112)  # the deck behind a moving tape: made this much smaller to blur it, and this dark
+BAKE = 1  # what goes into a kept look: made one more when that changes, so the looks kept on the card are made again
 
 
 def tangent(c1, r1, c2, r2, left):
@@ -40,40 +52,91 @@ def tangent(c1, r1, c2, r2, left):
     return best
 
 
+def make_glass(folder, spec):
+    """A see-through shell's glass, from its maps: the slow part of bending (about 0.7 s on a Brick)."""
+    settings = dict(spec["glass"])
+    maps = {m: pygame.image.load(str(folder / "glass" / f"{spec['name']}-{m}.png")) for m in MAPS}
+    for key in ("reflect", "ghost_offset", "haze_colour"):
+        if settings.get(key) is not None:
+            settings[key] = tuple(settings[key])
+    return glass.Glass(shift=maps["shift"], thickness=maps["thickness"], fresnel_map=maps["fresnel"],
+                       frost=maps["frost"], sheen=maps["sheen"], **settings)
+
+
+def soft_deck(deck, at, size):
+    """The deck where the tape sits, blurred and dark: what a moving tape is bent over."""
+    w, h = size
+    crop = pygame.Surface(size)
+    crop.fill((0, 0, 0))
+    if deck is not None:
+        crop.blit(deck, (0, 0), pygame.Rect(at, size))
+    small = pygame.transform.smoothscale(crop, (max(1, w // SOFT), max(1, h // SOFT)))
+    middle = pygame.transform.smoothscale(small, (max(1, w // 4), max(1, h // 4)))  # twice, so it is not blocky
+    out = pygame.transform.smoothscale(middle, size)
+    out.fill(DIM, special_flags=pygame.BLEND_RGB_MULT)
+    return out
+
+
 class Inside:
-    """One see-through shell's inside. view is what shows through it at rest (the bent back and packs); work()
+    """One look of a see-through shell's inside. view is what shows through it (the bent back and packs); work()
     bends a little more of it and returns the places that changed."""
 
-    def __init__(self, folder, spec, reels, bent=True):
-        """bent False: no glass, quick to make (the slow part is the glass), and the view is the back unbent."""
+    def __init__(self, folder, spec, reels, bent=True, backdrop=None, glass=None, pictures=None):
+        """bent False: no glass, quick to make (the slow part is the glass), and the view is the back unbent, until
+        a glass comes (attach). backdrop: the travel look, the plastic over this (the soft deck) in place of the deck.
+        glass: one already made for this shell (the two looks share it). pictures: (back, veil), loaded already."""
         load = lambda name: pygame.image.load(str(folder / "glass" / name))  # noqa: E731
-        self.glass = None
-        if bent:
-            settings = dict(spec["glass"])
-            maps = {m: load(f"{spec['name']}-{m}.png") for m in MAPS}
-            for key in ("reflect", "ghost_offset", "haze_colour"):
-                if settings.get(key) is not None:
-                    settings[key] = tuple(settings[key])
-            self.glass = glass.Glass(shift=maps["shift"], thickness=maps["thickness"], fresnel_map=maps["fresnel"],
-                                     frost=maps["frost"], sheen=maps["sheen"], **settings)
-        self.back = ready(load(spec["back"]), alpha=False)
-        self.veil = ready(load(spec["veil"]))  # the back, over a deck that moves
+        self.glass = glass if glass is not None or not bent else make_glass(folder, spec)
+        back, veil = pictures or (ready(load(spec["back"]), alpha=False), ready(load(spec["veil"])))
+        self.veil = veil  # the back, over a deck that moves
+        if backdrop is not None:  # the plastic over the soft deck: what the veil is for
+            back = backdrop.copy()
+            back.blit(veil, (0, 0))
+            back = ready(back, alpha=False)
+        self.back = back
         self.reels = reels
         self._hubs = {id(pic): self._cut(pic) for pic in (self.back, self.veil)}
         self.behind = self.back.copy()
         self._shades = {}
         self.sizes = None
         self.bake = None
+        self.still = None  # a bent view kept from before, shown until the glass comes
+        self._still_sizes = None
         self._fresh = []  # unbent: the places drawn again since work() last said
 
     @property
     def view(self):
-        return self.bake.surface if self.bake is not None else self.behind
+        if self.bake is not None:
+            return self.bake.surface
+        return self.still if self.still is not None else self.behind
 
     @property
     def settled(self):
-        """The first bend is done: until then the view is the back unbent."""
-        return self.bake is not None and self.bake.done > 0
+        """Bent: a kept view, or the first bend is done. Until then the view is the back unbent."""
+        return self.still is not None or (self.bake is not None and self.bake.done > 0)
+
+    def restore(self, picture, sizes, roll):
+        """Show this bent view, kept from before with the packs at these sizes. Bending goes on once a glass comes."""
+        self.still, self._still_sizes = picture, sizes
+        self.packs(sizes, roll)
+        if self.glass is not None:
+            self.attach(self.glass)
+
+    def attach(self, glass):
+        """The glass has come: bend from now on. A kept view goes on as it is, and only the packs that have moved
+        since it was made are bent again."""
+        self.glass = glass
+        if self.sizes is None or self.bake is not None:
+            return
+        self.bake = glass.bake(self.behind)
+        if self.still is not None:
+            self.bake.queue.clear()  # the kept view is this bake, done
+            self.bake.surface.blit(self.still, (0, 0))
+            self.bake.done = 1
+            for i in (0, 1):
+                if self.sizes[i] != self._still_sizes[i]:
+                    self.bake.dirty(self._place(i, max(self.sizes[i], self._still_sizes[i])))
+            self.still = None
 
     def packs(self, sizes, roll):
         """Put the packs at these sizes (diameters, px) on the back, and bend again where they changed. roll(size)
@@ -86,6 +149,8 @@ class Inside:
         for place in places if old is not None else [self.behind.get_rect()]:
             self.behind.blit(self.back, place, place)
         self.draw_packs(self.behind, sizes, roll)
+        if self.bake is None and self.still is not None:
+            return  # the kept view shows until the glass comes, which bends what has moved since
         if self.glass is None:
             self._fresh += places if old is not None else [self.behind.get_rect()]
         elif self.bake is None:
@@ -166,3 +231,70 @@ class Inside:
         if self.bake.busy:
             self.bake.work(ms)
         return self.bake.take_changes()
+
+    def solid(self):
+        """White where the look is solid, clear in the hub holes and past the shell's edge (the veil's own clear
+        parts), soft at their edges: the travel look cut to the tape's shape."""
+        out = self.veil.copy()
+        out.fill((255, 255, 255, 0), special_flags=pygame.BLEND_RGBA_MAX)
+        for _ in range(4):  # alpha x16: the clear plastic's 16-64 is solid, and the holes' edges stay soft
+            out.blit(out.copy(), (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+        return out
+
+
+class Kept:
+    """Bent looks kept on the card, so that after the first time a see-through tape's looks load in a moment instead
+    of being bent again. Each is kept under its shell, its look and a mark made of all that goes into it: the pack
+    sizes, the shell's settings, its pictures, the deck and the glass code. None for the folder keeps nothing."""
+
+    MAGIC = b"TDLK"
+
+    def __init__(self, folder):
+        self.folder = Path(folder) if folder else None
+        self._marks = {}
+
+    def _mark(self, art, spec, kind, sizes, size):
+        key = (spec["name"], kind)
+        if key not in self._marks:
+            n = zlib.crc32(json.dumps([BAKE, kind, spec], sort_keys=True).encode())
+            files = [art / "glass" / spec["back"], art / "glass" / spec["veil"], art / f"pack-{spec['tape']}.png",
+                     Path(glass.__file__), *(art / "glass" / f"{spec['name']}-{m}.png" for m in MAPS)]
+            if kind == TRAVEL:
+                files.append(art.parent / "deck" / "deck.jpg")
+            for f in files:
+                n = zlib.crc32(f.read_bytes(), n)
+            self._marks[key] = n
+        return zlib.crc32(repr((tuple(sizes), tuple(size))).encode(), self._marks[key])
+
+    def _path(self, spec, kind, mark):
+        return self.folder / f"{spec['name']}-{kind}-{mark:08x}.look"
+
+    def load(self, art, spec, kind, sizes, size):
+        """The kept look, or None."""
+        if self.folder is None:
+            return None
+        try:
+            data = self._path(spec, kind, self._mark(art, spec, kind, sizes, size)).read_bytes()
+            w, h = struct.unpack(">HH", data[4:8])
+            if data[:4] != self.MAGIC or (w, h) != tuple(size):
+                return None
+            return ready(pygame.image.frombytes(zlib.decompress(data[8:]), (w, h), "RGB"), alpha=False)
+        except (OSError, ValueError, zlib.error, struct.error, pygame.error):
+            return None
+
+    def save(self, art, spec, kind, sizes, picture):
+        """Keep this look, in place of any kept before for this shell and look."""
+        if self.folder is None:
+            return
+        try:
+            size = picture.get_size()
+            path = self._path(spec, kind, self._mark(art, spec, kind, sizes, size))
+            self.folder.mkdir(parents=True, exist_ok=True)
+            for old in self.folder.glob(f"{spec['name']}-{kind}-*.look"):
+                if old != path:
+                    old.unlink(missing_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(self.MAGIC + struct.pack(">HH", *size) + zlib.compress(pygame.image.tobytes(picture, "RGB"), 1))
+            os.replace(tmp, path)
+        except (OSError, pygame.error):
+            pass  # made again next time

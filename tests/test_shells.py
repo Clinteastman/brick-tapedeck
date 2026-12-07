@@ -43,8 +43,9 @@ def bent(tape, name, progress=0.0):
     """A see-through shell with its bent inside, made in the background as once the tape is home."""
     tape.use(name)
     tape.prepare(name, progress)
-    tape._making[name][0].join()
+    tape._making[name].join()
     assert tape.ripen()
+    tape.finish(progress)  # the packs where the song is
     return tape.inside
 
 
@@ -285,29 +286,40 @@ def test_when_a_pack_grows_only_its_part_is_bent_again_and_drawn(tape, monkeypat
     assert all(p.w < tape.size[0] * 0.75 for p in shown)  # a pack's part, not the whole tape
 
 
-def test_a_see_through_tape_slides_unbent_with_the_deck_showing_through_from_where_it_is(tape):
-    """Chris: bent, the deck's mechanism went with the tape as it moved. Unbent, its veil lets the deck show through
-    from wherever the tape is, and nothing has to be bent for it, so it never waits."""
+def test_a_see_through_tape_moves_in_its_travel_look_bent_over_a_soft_dark_deck(tape):
+    """Chris: unbent as it moved, the light bending came on only once it had sat a moment, and went off before it
+    came out; bent over the deck at rest, the deck's mechanism went with it. Its travel look is bent too, over a
+    soft, dark deck that has nothing sharp to go with it, and it is solid: the moving deck shows only in its holes."""
     tape.use("clear", "real")  # its own strip, not the artwork over its face
     label(tape)
+    rest, travel = bent(tape, "clear", 0.4), tape.travel
+    assert travel.settled and travel is not rest
     whole = tape.whole(0.4)
     x, y = REELS[0]
-    assert not tape.making and not tape.bending
-    assert whole.get_at((512, 540)).a < 128  # the deck where the heads are shows through the plastic
+    assert whole.get_at((512, 540)).a == 255  # where the heads are: the soft deck, through the plastic, bent
     assert whole.get_at((x, y)).a < 16  # the hub's middle: the deck's sprocket shows through, as on the solid shells
     assert whole.get_at((x - 90, y)).a > 250  # a pack: solid
     assert whole.get_at((2, 2)).a < 16  # nothing past the corner
+    assert pygame.image.tobytes(travel.view, "RGB") != pygame.image.tobytes(travel.behind, "RGB")  # bent
+    # the deck behind it is soft and dark: far less fine detail, and less light, than the deck itself
+    deck = pygame.image.load(str(ART / "deck" / "deck.jpg")).subsurface(pygame.Rect(TAPE_AT, tape.size))
+    soft = tape._soft_deck()
+    detail = lambda s: sum(abs(s.get_at((px, y))[1] - s.get_at((px + 1, y))[1]) for px in range(100, 900, 2) for y in (150, 300, 450))  # noqa: E731
+    assert detail(soft) * 8 < detail(deck)
+    assert pygame.transform.average_color(soft)[1] < pygame.transform.average_color(deck)[1] * 0.6
 
 
-def test_a_see_through_inside_made_in_the_background_is_bent_already(tape):
+def test_a_see_through_shell_has_both_looks_made_in_the_background_as_a_tape_starts(tape):
     tape.use("white")
     tape.prepare("clear", 0.3)
-    tape._making["clear"][0].join()
+    tape._making["clear"].join()
     tape.use("clear")
-    assert tape.inside.settled and not tape.bending and tape.inside.sizes == tape._sizes(0.3)
+    assert tape.inside.settled and tape.travel.settled and not tape.bending
+    assert tape.inside.sizes == tape.travel.sizes == tape._sizes(0.0)  # the packs follow the song from there
+    assert tape.inside.glass is tape.travel.glass  # made once for both
 
 
-def test_a_see_through_inside_is_made_in_short_goes_so_the_reels_keep_their_frames(tape, monkeypatch):
+def test_a_see_through_look_is_made_in_short_goes_so_the_reels_keep_their_frames(tape, monkeypatch):
     """Made in one go, it held the frames up: on the PC the old tape went out in 43 frames, not 80."""
     from brick_ui import glass
 
@@ -319,8 +331,8 @@ def test_a_see_through_inside_is_made_in_short_goes_so_the_reels_keep_their_fram
     monkeypatch.setattr(cassette.time, "sleep", lambda s: rests.append(s))
     monkeypatch.setattr(cassette, "MAKE_MS", 0.5)  # the PC is many times quicker than the Brick
     tape.prepare("clear", 0.3)
-    tape._making["clear"][0].join()
-    assert len(goes) > 1 and max(goes) <= cassette.MAKE_MS and len(rests) == len(goes) - 1
+    tape._making["clear"].join()
+    assert len(goes) > 2 and max(goes) <= cassette.MAKE_MS and len(rests) == len(goes) - 2  # two looks
     tape.use("clear")
     assert tape.inside.settled
 
@@ -340,8 +352,8 @@ def test_the_tape_screen_keeps_frames_coming_while_a_shell_bends(rig, monkeypatc
     rig.app.state.set("shell", "smoked-band")
     rig.app.deck.reel_speed = lambda: 0  # paused: the reels do not keep it going
     ui.draw()
-    ui.cassette._making["smoked-band"][0].join()
-    ui.draw()  # its bent inside goes in
+    ui.cassette._making["smoked-band"].join()
+    ui.draw()  # its bent looks go in
     ui.cassette.inside.bake.dirty(ui.cassette.windows[0].inflate(200, 200))  # as when a pack grows
     ui.draw()
     assert ui.cassette.inside.glass and rig.app.bending and rig.app.pace(False) >= PACE > NORMAL
@@ -375,7 +387,7 @@ def test_bending_while_the_tape_is_not_on_view_draws_the_reels_again(tape, monke
     tape.inside.bake.dirty(tape.windows[0].inflate(40, 40))
     tape.move(tape.screen, (16, 10), 0.4)
     assert any(k[0] == 0 for k in tape._spun)
-    while tape.bending:
+    while tape.inside.bake.busy:
         tape.bend(50)
     assert not any(k[0] == 0 for k in tape._spun)  # made over the unbent inside: made again
 
@@ -384,36 +396,33 @@ def test_a_see_through_shell_is_made_in_the_background_before_it_goes_on(tape):
     tape.use("black-matte")
     tape.prepare("smoked-band")
     tape.prepare("smoked-band")  # once
-    thread, _ = tape._making["smoked-band"]
-    thread.join()
-    made = tape._making["smoked-band"][1][0]
+    tape._making["smoked-band"].join()
+    made = tape._looks["smoked-band"]
     tape.use("smoked-band")
-    assert tape.inside is made and not tape._making
+    assert (tape.inside, tape.travel) == made and not tape._making
     tape.prepare("smoked-band")  # already made: nothing to do
     tape.prepare("white")  # a solid shell: nothing to make
     assert not tape._making
 
 
-def test_a_see_through_shell_made_for_nothing_is_let_go(tape):
+def test_a_see_through_shell_made_for_nothing_is_kept_for_later(tape):
     tape.use("black-matte")
     tape.prepare("smoked-band")
     tape.prepare("clear")  # the song changed while it was being made: one at a time
     assert list(tape._making) == ["smoked-band"]
-    tape._making["smoked-band"][0].join()
-    tape.prepare("clear")  # smoked-band is not wanted now: let go, and clear is made
+    tape._making["smoked-band"].join()
+    tape.prepare("clear")
     assert list(tape._making) == ["clear"]
-    tape._making["clear"][0].join()
+    tape._making["clear"].join()
     tape.prepare("white")  # a solid shell now: nothing is made, and the two made are kept for later
-    assert not tape._making and set(tape._insides) == {"smoked-band", "clear"}
+    assert not tape._making and set(tape._looks) == {"smoked-band", "clear"}
 
 
-def test_a_new_see_through_shell_slides_in_unbent_at_once_then_fades_into_its_bent_look(rig, monkeypatch):
-    """Chris's way: no bending as it moves, so nothing to wait for; a short fade into the bent look once home, and
-    again when one not made yet has been made, in the background, after it is home."""
-    import threading
-
+def test_a_see_through_tape_fades_into_its_travel_look_goes_out_and_in_in_it_then_fades_into_its_look_at_rest(rig):
+    """Chris: the bending effect never goes off. Before it comes out it fades from its look at rest into its travel
+    look, it moves in that, and once home it fades back into its look at rest, ready by then."""
     from tapedeck.eject import DROP, FAST, IN, LAY, OUT, POP, PRESS, SLIDE, WAIT
-    from tapedeck.ui import H, LAND, UI, W
+    from tapedeck.ui import H, LAND, TURN, UI, W
     from test_eject import new_song
 
     pygame.display.init()
@@ -425,26 +434,125 @@ def test_a_new_see_through_shell_slides_in_unbent_at_once_then_fades_into_its_be
     ui.now = [100.0]
     ui._clock = lambda: ui.now[0]
     ui.draw()
-    ui.cassette._making["clear"][0].join()  # this song's own, made at rest (one is made at a time)
-    go = threading.Event()
-    make = Cassette._make_inside
-    monkeypatch.setattr(Cassette, "_make_inside", lambda self, spec, bent=True: (not bent or go.wait(10)) and make(self, spec, bent))
-    rig.app.state.set("shell", "smoked-band")  # the next song's shell, not made yet
-    new_song(rig, ui)
-    assert ui.eject.kind == OUT and "smoked-band" not in ui.cassette._making  # not made while the tape moves
-    ui.now[0] += (POP + WAIT + SLIDE) / FAST + 0.01
-    ui.draw()
-    assert ui.eject.kind == IN and ui.cassette.inside.glass is None  # in at once, unbent
-    ui.now[0] += (DROP + LAY + PRESS) / FAST + 0.01
-    ui.draw()
-    assert ui.eject.kind is None and ui._old and ui._fading == LAND  # home: a short fade
+    ui.cassette._making["clear"].join()
+    ui.draw()  # its bent looks go in, with a fade
     ui.now[0] += LAND + 0.01
     ui.draw()
-    assert "smoked-band" in ui.cassette._making and not ui._old  # now made, in the background
-    go.set()
-    ui.cassette._making["smoked-band"][0].join()
+    assert not ui._old and ui.cassette.inside.settled
+    rest = ui.screen.copy()
+    new_song(rig, ui)
+    assert ui.eject.kind == OUT and ui._old and ui._fading == TURN  # fading into its travel look, not moving yet
+    tape = lambda: pygame.image.tobytes(ui.screen.subsurface(pygame.Rect(TAPE_AT, ui.cassette.size)), "RGB")  # noqa: E731
+    seen = [pygame.image.tobytes(rest.subsurface(pygame.Rect(TAPE_AT, ui.cassette.size)), "RGB")]
+    start = ui._faded
+    for k in (0.5, 0.95):
+        ui.now[0] = start + TURN * k
+        ui.draw()
+        assert ui.eject.kind == OUT and ui._old
+        seen.append(tape())
+    assert len(set(seen)) == 3  # from its look at rest, through half and half, into its travel look
+    ui.now[0] = start + TURN + 0.01
     ui.draw()
-    assert ui.cassette.inside.settled and ui._old and ui._fading == LAND  # made: it fades into its bent look
+    assert ui.eject.kind == OUT and not ui._old  # now it comes out
+    ui.now[0] += (POP + WAIT + SLIDE) / FAST + 0.01
+    ui.draw()
+    assert ui.eject.kind == IN and ui.cassette.travel.settled  # in, in its travel look, bent
+    ui.now[0] += (DROP + LAY + PRESS) / FAST + 0.01
+    ui.draw()
+    assert ui.eject.kind is None and ui._old and ui._fading == LAND and ui.cassette.inside.settled  # home: into its look
+    ui.now[0] += LAND + 0.01
+    ui.draw()
+    ui.draw()
+    assert not ui._old  # and no second fade: it was ready when it landed
+
+
+def test_the_travel_looks_packs_follow_the_song_once_the_look_at_rest_is_bent(tape, monkeypatch):
+    """It goes out in its travel look, so its packs must be where the song has got to by then."""
+    bent(tape, "clear", 0.0)
+    label(tape)
+    tape.draw(tape.screen, (16, 10), 0.0)
+    progress = 0.0
+    while tape._sizes(progress) == tape._sizes(0.0):
+        progress += 0.002
+    for _ in range(2000):
+        tape.move(tape.screen, (16, 10), progress)
+        if tape.travel.sizes == tape._sizes(progress) and not tape.bending:
+            break
+    assert tape.travel.sizes == tape.inside.sizes == tape._sizes(progress) and not tape.bending
+
+
+def test_a_see_through_shells_looks_are_kept_on_the_card_and_load_at_once(tmp_path, monkeypatch):
+    """Bending a look takes about a second on a Brick: once made, each is kept, and next time only loaded."""
+    from brick_ui import glass
+
+    first = Cassette(ART, 1.0, tmp_path)
+    first.prepare("clear-band")
+    first._making["clear-band"].join()
+    kept = sorted(p.name.split("-")[2] for p in tmp_path.glob("clear-band-*.look"))
+    assert kept == ["rest", "travel"]
+    made = [pygame.image.tobytes(i.view, "RGB") for i in first._looks["clear-band"]]
+    bends = []
+    real = glass.Bake.work
+    monkeypatch.setattr(glass.Bake, "work", lambda self, ms=3.0: bends.append(ms) or real(self, ms))
+    again = Cassette(ART, 1.0, tmp_path)
+    again.use("clear-band")  # not ready yet: unbent for now
+    again.prepare("clear-band")
+    again._making["clear-band"].join()
+    assert again.ripen() and again.inside.settled and again.travel.settled
+    assert [pygame.image.tobytes(i.view, "RGB") for i in (again.inside, again.travel)] == made
+    assert not bends  # loaded, not bent again
+    again.move(pygame.Surface((1024, 768)), (16, 10), 0.0)  # the glass goes on, and there is nothing to bend
+    assert again.inside.glass is not None and not again.bending and not bends
+
+
+def test_a_kept_look_is_made_again_when_anything_that_goes_into_it_changes(tmp_path, monkeypatch):
+    from tapedeck import seethrough
+
+    first = Cassette(ART, 1.0, tmp_path)
+    first.prepare("clear")
+    first._making["clear"].join()
+    monkeypatch.setattr(seethrough, "BAKE", seethrough.BAKE + 1)
+    again = Cassette(ART, 1.0, tmp_path)
+    again.use("clear")
+    again.prepare("clear")
+    again._making["clear"].join()
+    assert again.ripen() and again.inside.settled
+    assert [len(list(tmp_path.glob(f"clear-{kind}-*.look"))) for kind in ("rest", "travel")] == [1, 1]  # the old gone
+    assert Cassette(ART, 1.0, tmp_path)._kept.load(ART / "shells", SPECS["clear"], "rest", (8, 8), (992, 584)) is None
+
+
+@pytest.mark.premake
+def test_the_see_through_shells_are_all_made_and_kept_while_the_tape_sits(tmp_path, monkeypatch):
+    from tapedeck import cassette
+
+    monkeypatch.setattr(cassette, "IDLE_REST", 0.0)
+    tape = Cassette(ART, 1.0, tmp_path)
+    tape.use("white")
+    tape.prepare("white")  # not idle: nothing
+    assert tape._premaking is None
+    tape.idle = True
+    tape.prepare("white")
+    tape._premaking.join(120)
+    for name in SEE:
+        assert [len(list(tmp_path.glob(f"{name}-{kind}-*.look"))) for kind in ("rest", "travel")] == [1, 1], name
+    assert not tape._looks  # only kept, not held
+
+
+def test_the_next_tape_is_loaded_ahead_so_putting_it_on_reads_nothing(tape, monkeypatch):
+    """On a Brick, loading the shell, its pack and its label's wear was most of the ~0.5 s the deck stood empty."""
+    tape.use("white")
+    tape.ahead("smoked-band", "art", "Album", 1990)
+    tape._ahead.join()
+    tape.ahead("smoked-band", "art", "Album", 1990)  # once
+    assert not tape._ahead.is_alive()
+
+    def nothing(*a, **k):
+        raise AssertionError("read from the card as it went on")
+
+    monkeypatch.setattr(pygame.image, "load", nothing)
+    assert tape.use("smoked-band")
+    tape.set_label((tape.font,) * 3, "One", "Artist, Album", (200, 40, 40), None, lambda f, t, w: t, "Album", 1990)
+    assert tape.inside.settled and tape.travel.settled  # both its looks, bent, made ahead
 
 
 def test_on_brick_speed_the_packs_keep_up_with_the_song(tape, monkeypatch):
@@ -471,23 +579,6 @@ def test_on_brick_speed_the_packs_keep_up_with_the_song(tape, monkeypatch):
         tape.move(tape.screen, (16, 10), f / frames)
         worst = max(worst, *(abs(a - b) for a, b in zip(tape.inside.sizes, tape._sizes(f / frames))))
     assert worst <= 16  # a step or two behind at most (at 3 ms a frame, 24 px and growing)
-
-
-def test_the_next_tape_is_loaded_ahead_so_putting_it_on_reads_nothing(tape, monkeypatch):
-    """On a Brick, loading the shell, its pack and its label's wear was most of the ~0.5 s the deck stood empty."""
-    tape.use("white")
-    tape.ahead("smoked-band", "art", "Album", 1990)
-    tape._ahead.join()
-    tape.ahead("smoked-band", "art", "Album", 1990)  # once
-    assert not tape._ahead.is_alive()
-
-    def nothing(*a, **k):
-        raise AssertionError("read from the card as it went on")
-
-    monkeypatch.setattr(pygame.image, "load", nothing)
-    assert tape.use("smoked-band")
-    tape.set_label((tape.font,) * 3, "One", "Artist, Album", (200, 40, 40), None, lambda f, t, w: t, "Album", 1990)
-    assert tape.inside is not None and tape.inside.glass is None  # unbent, until its bent one is made at rest
 
 
 def test_the_queue_says_which_song_is_coming(rig):

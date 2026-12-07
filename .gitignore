@@ -5,6 +5,7 @@ __pycache__/
 journal/
 vendor/
 shots/
+cache/
 dist/
 token.txt
 cloudflare.txt

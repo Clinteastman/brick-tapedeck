@@ -48,6 +48,7 @@ def spring(x):
 def stance(kind, seconds):
     """(how tipped, how far lifted, how hard pressed), or None when it is over."""
     if kind == OUT:
+        seconds = max(0.0, seconds)  # waiting to start: as it sits
         if seconds < POP:
             k = spring(seconds / POP)
             return k, SPRUNG * k, 0.0

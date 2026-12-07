@@ -8,8 +8,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fakeserver.fake_ma import TOKEN, FakeMA  # noqa: E402
 from tapedeck.app import App  # noqa: E402
+from tapedeck.cassette import Cassette  # noqa: E402
 from tapedeck.client import Client  # noqa: E402
 from tapedeck.config import Config, State  # noqa: E402
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "premake: let the see-through shells' looks be made while the tape sits")
+
+
+@pytest.fixture(autouse=True)
+def no_premake(request, monkeypatch):
+    """Making every see-through shell's looks in the background while the tape sits would run on into later tests."""
+    if "premake" not in request.keywords:
+        monkeypatch.setattr(Cassette, "_premake", lambda self: None)
 
 
 class Rig:

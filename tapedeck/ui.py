@@ -34,7 +34,8 @@ HOME = 0.17  # seconds into insert.wav of its click, the tape pressed home
 TAPE_AT = (16, 10)
 COVER_WAIT = 0.1  # seconds the empty deck may wait for a new song's cover; later, it goes on once the tape is home
 AHEAD = 10.0  # seconds before a song ends that the next tape's pictures start to load, in the background
-LAND = 0.15  # seconds a see-through tape takes to fade into its bent look: once home, or once it is made
+LAND = 0.2  # seconds a see-through tape takes to fade from its travel look into its look at rest, once home
+TURN = 0.2  # and from its look at rest into its travel look, before it comes out
 LEFT, RIGHT = 40, 984
 RULER = 612
 LOGO = "logo"
@@ -98,7 +99,7 @@ class UI:
         self.kept = []  # places drawn in true colours (the QR code), kept out of the look
         self.over = None  # a box over the screen: all of it, or the toast's place
         self.dots, self.icon = DotTape(), IconTape()
-        self.cassette = Cassette(art, SCALE)
+        self.cassette = Cassette(art, SCALE, app.state.path.parent / "cache")  # its see-through looks kept there
         self.covers = Covers(lambda: app.config["server"], self.cassette.face, app.picture)
         self.eject = Eject(art)
         self._was = app.screen
@@ -329,6 +330,7 @@ class UI:
             coming = a.deck.coming() if n.duration and n.duration - n.elapsed < AHEAD else None
             if coming:
                 self._ahead(*coming)
+        self.cassette.idle = a.screen == DECK and not (self.eject.kind or self._swap or self._old)
         if self.eject.kind or a.screen != DECK or a.tape != "real" or a.deck.confirm or a.menu:
             self.cassette.bend(3)  # a see-through shell's inside, bent while it is not on view
         a.bending = self.cassette.bending
@@ -339,6 +341,9 @@ class UI:
             if place:
                 if self.app.deck.toast:
                     self._draw_over()  # or it would be behind the tape
+                if self._old:  # a see-through tape, from its look at rest into its travel look
+                    self._blend(now, True)
+                    return True
                 return [place]
             if not self._swap:
                 self._fade(now)
@@ -436,7 +441,10 @@ class UI:
             self._cover(n)  # asked for now, so it may be here by the time the tape is out
             tape = self.cassette.front, self.cassette.whole(self._progress(a.deck.now()))  # made before the clock starts
             now = self._clock()
-            self._move_tape(OUT, now, now, tape)  # with the old label: the new one is drawn once the tape is out
+            turn = TURN if self.cassette.inside else 0.0
+            if turn:
+                self._fade(now, turn)  # a see-through tape fades into its travel look, then comes out
+            self._move_tape(OUT, now, now + turn, tape)  # with the old label: the new one is drawn once the tape is out
         return now
 
     def _ahead(self, title, artist, album, year):
