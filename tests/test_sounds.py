@@ -35,18 +35,19 @@ class FakeSound:
 class FakeMixer:
     def __init__(self, fail=False, works=None):
         self.fail, self.on, self.played, self.channels, self.stopped = fail, False, [], [], 0
-        self.works, self.tried, self.devices, self.refuse = works, [], [], set()
+        self.works, self.tried, self.devices = works, [], []
 
     def get_init(self):
         return self.on
 
-    def init(self, devicename=None, **_):
+    def init(self, **_):
         driver = sounds_module.os.environ.get("SDL_AUDIODRIVER")
+        node = sounds_module.os.environ.get("PIPEWIRE_NODE")
         self.tried.append(driver)
-        if self.fail or (self.works and driver != self.works) or devicename in self.refuse:
+        if self.fail or (self.works and driver != self.works):
             raise pygame.error("no sound device")
         self.on = True
-        self.devices.append(devicename)
+        self.devices.append(node)
 
     def Sound(self, path):  # noqa: N802, as pygame names it
         return FakeSound(self, Path(path).stem)
@@ -138,22 +139,32 @@ def brick(monkeypatch):
     return FakeMixer(works="alsa")
 
 
-def test_the_sounds_go_to_the_bricks_sound_out_through_alsa(brick):
+def test_the_sounds_go_to_the_bricks_sound_out_through_alsa(brick, monkeypatch):
+    monkeypatch.delenv("PIPEWIRE_NODE", raising=False)
     s = Sounds(SOUNDS, mixer=brick)
     s.use(DONGLE)
     s.play("play")
-    assert brick.devices == [f"pipewire:NODE={DONGLE}"]
+    assert brick.devices == [DONGLE] and brick.played == [("play", 0)]
+    assert "PIPEWIRE_NODE" not in sounds_module.os.environ  # only while it opens: the player never sees it
 
 
-def test_an_output_that_will_not_open_falls_back_to_the_usual_one(brick):
-    brick.refuse = {f"pipewire:NODE={DONGLE}"}
+def test_a_pipewire_node_set_before_is_put_back(brick, monkeypatch):
+    monkeypatch.setenv("PIPEWIRE_NODE", "theirs")
     s = Sounds(SOUNDS, mixer=brick)
     s.use(DONGLE)
     s.play("play")
-    assert brick.devices == [None] and brick.played == [("play", 0)]
+    assert brick.devices == [DONGLE] and sounds_module.os.environ["PIPEWIRE_NODE"] == "theirs"
 
 
-def test_a_new_sound_out_opens_the_device_again(brick):
+def test_no_sound_out_opens_the_usual_one(brick, monkeypatch):
+    monkeypatch.delenv("PIPEWIRE_NODE", raising=False)
+    s = Sounds(SOUNDS, mixer=brick)
+    s.play("play")
+    assert brick.devices == [None]
+
+
+def test_a_new_sound_out_opens_the_device_again(brick, monkeypatch):
+    monkeypatch.delenv("PIPEWIRE_NODE", raising=False)
     s = Sounds(SOUNDS, mixer=brick)
     s.start()
     s.tick()
@@ -164,7 +175,7 @@ def test_a_new_sound_out_opens_the_device_again(brick):
     s.use(DONGLE)  # the same again does nothing
     s.tick()
     s.play("play")
-    assert brick.devices == [None, f"pipewire:NODE={DONGLE}"] and brick.played[-1] == ("play", 0)
+    assert brick.devices == [None, DONGLE] and brick.played[-1] == ("play", 0)
 
 
 def test_a_driver_already_chosen_is_the_only_one_tried(monkeypatch):

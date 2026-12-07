@@ -124,8 +124,11 @@ class Sounds:
 
 
 def _open(mixer, device=""):
-    """Start the sound device, on this PipeWire output if one is given and it can be. On the Brick
-    SDL has only ALSA, whose usual output is PipeWire's, so an output is asked for through ALSA."""
+    """Start the sound device, on this PipeWire output if one is given. On the Brick SDL has only
+    ALSA, whose usual output is PipeWire's. SDL opens only ALSA names it lists itself, so the output
+    is asked for with PIPEWIRE_NODE, which PipeWire's ALSA plugin reads as the device opens. It is
+    set only for that moment, so nothing the app starts later sees it. An output that is not there
+    leaves PipeWire to use the usual one."""
     if mixer.get_init():
         return True
     if sys.platform.startswith("linux"):
@@ -135,15 +138,23 @@ def _open(mixer, device=""):
     for driver in drivers:
         if driver:
             os.environ["SDL_AUDIODRIVER"] = driver
-        names = [f"pipewire:NODE={device}", None] if device and driver == "alsa" else [None]
-        for name in names:
-            try:
-                # a small buffer, so a click comes with its press
-                mixer.init(frequency=44100, size=-16, channels=2, buffer=512, devicename=name)
-                log(f"playing through {driver or 'the usual device'}{f' to {device}' if name else ''}")
-                return True
-            except pygame.error as error:
-                log(f"{driver or 'the usual device'}{f' to {device}' if name else ''}: {error}")
+        to = f" to {device}" if device and driver == "alsa" else ""
+        was = os.environ.get("PIPEWIRE_NODE")
+        if to:
+            os.environ["PIPEWIRE_NODE"] = device
+        try:
+            # a small buffer, so a click comes with its press
+            mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+            log(f"playing through {driver or 'the usual device'}{to}")
+            return True
+        except pygame.error as error:
+            log(f"{driver or 'the usual device'}{to}: {error}")
+        finally:
+            if to:
+                if was is None:
+                    os.environ.pop("PIPEWIRE_NODE", None)
+                else:
+                    os.environ["PIPEWIRE_NODE"] = was
     if not chosen:
         os.environ.pop("SDL_AUDIODRIVER", None)
     return False
