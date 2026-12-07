@@ -51,7 +51,7 @@ class Extra:
 EXTRAS = (
     Extra(
         "Music on the Brick",
-        "Makes the Brick a speaker. Sendspin 1.0.1, Apache 2.0",
+        "Plays music here. Sendspin 1.0.1, Apache 2.0",
         (
             File(
                 "sendspin-cli",
@@ -68,7 +68,7 @@ EXTRAS = (
     ),
     Extra(
         "Search by voice",
-        "Works on the Brick itself. Cactus and Whistle, Apache 2.0",
+        "Runs here. Cactus and Whistle, Apache 2.0",
         (
             File(
                 "voice/cactus",
@@ -86,7 +86,7 @@ EXTRAS = (
     ),
     Extra(
         "Away from home",
-        "Needs your own tunnel. cloudflared 2026.11.2, Apache 2.0",
+        "Own tunnel. cloudflared 2026.11.2, Apache 2.0",
         (
             File(
                 "cloudflared",

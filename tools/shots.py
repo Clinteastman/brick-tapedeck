@@ -204,7 +204,8 @@ def every_look(out):
         s.server._play_media({"queue_id": "den", "media": "library://album/album1"})
     s.run(4)
     for name in looks.READY:
-        s.app.look = looks.make(name)
+        s.app.display.set("look", name)  # as the LOOK row does, so the Screen section shows it (and MESH for VFD)
+        s.app.look = s.app.display.apply(s.app.look)
         for tape in TAPES:
             s.app.state.set("tape", tape)
             s.shot(f"looks/{name}-{tape}", 0.6)
@@ -216,7 +217,8 @@ def every_look(out):
         s.app.show("shells")
         s.shot(f"looks/{name}-pick-a-tape", 0.3)
         s.app.show("deck")
-    s.app.look = looks.make("plain")
+    s.app.display.set("look", "plain")
+    s.app.look = s.app.display.apply(s.app.look)
     s.app.state.set("tape", "real")
     s.close()
 

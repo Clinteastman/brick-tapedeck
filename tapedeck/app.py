@@ -3,7 +3,7 @@
 import time
 import zlib
 
-from brick_ui import settings
+from brick_ui import parts, settings
 
 from . import client as net
 from .cassette import ART, kinds
@@ -44,19 +44,6 @@ QUEUE_ROWS = ("Shuffle", "Repeat", "Keep playing")  # the Music rows the speaker
 def log(text):
     """A line in tapedeck.log."""
     print(time.strftime("%H:%M:%S"), text, flush=True)
-
-
-def grid_step(at, count, cols, button):
-    """Where a D-pad press goes in a grid of count tiles in rows of cols: left and right go along the rows and round
-    the ends, up and down go along the column and round to its other end (the last row may be short)."""
-    if count <= 1:
-        return 0
-    if button in ("left", "right"):
-        return (at + (1 if button == "right" else -1)) % count
-    if button not in ("up", "down"):
-        return at
-    column = list(range(at % cols, count, cols))
-    return column[(column.index(at) + (1 if button == "down" else -1)) % len(column)]
 
 
 def short_output(label):
@@ -474,10 +461,10 @@ class App:
     def option_tiles(self):
         """The Options page, after FM-1's first screen: (key, name, picture, what it holds, what is chosen)."""
         tiles = [
-            ("music", "Music", "reels", "Shuffle, repeat and where the sound goes", " ".join(self.deck.badges())),
-            ("tape", "Tape", "shelf", "The tape, its shell and its label", SHELL_CHOICES[self.shell]),
-            ("screen", "Screen", "gauge", "Look, colour, dimmer and screen off", settings.rows(self.display)[0][1]),
-            ("server", "Server", "refresh", "Music Assistant, token, away from home", ""),
+            ("music", "Music", "speaker", "Shuffle, repeat and where the sound goes", " ".join(self.deck.badges())),
+            ("tape", "Tape", "cassette", "The tape, its shell and its label", SHELL_CHOICES[self.shell]),
+            ("screen", "Screen", "screen", "Look, colour, dimmer and screen off", settings.shown(self.display)[0][1]),
+            ("server", "Server", "link", "Music Assistant, token, away from home", ""),
         ]
         if self.extras and self.extras.possible:
             tiles.append(("extras", "Extras", "box", "Music on the Brick, voice, away from home", ""))
@@ -490,15 +477,15 @@ class App:
             return [*self.deck.options(), *self._sound_row()]
         if key == "tape":
             return [
-                ("TAPE", TAPES[self.tape], "The tape: real, made of dots, or an icon and the cover"),
+                ("TAPE", TAPES[self.tape], "Real, made of dots, or an icon and the cover"),
                 ("SHELL", SHELL_CHOICES[self.shell], "Pick from pictures. Random: one for each song"),
                 ("STICKER", STICKERS[self.sticker], "Artwork, or each shell's own real label"),
                 ("Moving tape", "On" if self.tape_moves else "Off", "New song: old tape out, new one in"),
             ]
         if key == "screen":
             return [
-                *settings.rows(self.display),
-                ("Screen off", SCREEN_WORDS[self.screen_limit()], "While the Brick plays and no button is pressed"),
+                *settings.shown(self.display),  # with MESH in the VFD look
+                ("Screen off", SCREEN_WORDS[self.screen_limit()], "While it plays and no button is pressed"),
                 *self._led_row(),
             ]
         return []
@@ -533,11 +520,6 @@ class App:
         self.local.choose_output(name)
         if was_on:
             self.deck.say(f"This Brick plays through {short_output(label)} in a moment.")
-
-    def _extras_row(self):
-        if not (self.extras and self.extras.possible):
-            return []
-        return [("Extras", "Open", "Music on the Brick, search by voice, away from home")]
 
     def _follow_extras(self):
         said = self.extras.poll() if self.extras else None
@@ -620,7 +602,7 @@ class App:
             self.state.set("screen_off", limits[(limits.index(self.screen_limit()) + 1) % len(limits)])
         elif name == "LEDs":
             self.state.set("leds", self.state.get("leds", True) is False)
-        elif name in settings.ROWS and settings.press(self.display, settings.ROWS.index(name), button):
+        elif settings.press_row(self.display, name, button):
             self.look = self.display.apply(self.look)
 
     def _on_shells(self, button):
@@ -632,13 +614,13 @@ class App:
         elif button in ("b", "start"):
             self.show(SECTION)
         else:
-            self.shell_cursor = grid_step(self.shell_cursor, len(tiles), SHELL_COLS, button)
+            self.shell_cursor = parts.grid_move(self.shell_cursor, len(tiles), SHELL_COLS, button)
 
     def _led_row(self):
         if not (self.leds and self.leds.possible):
             return []
         follow = self.state.get("leds", True) is not False
-        return [("LEDs", "Artwork" if follow else "Off", "Light them like the artwork, or leave them to KNULLI")]
+        return [("LEDs", "Artwork" if follow else "Off", "Lit like the artwork, or left to KNULLI")]
 
     def _light(self):
         if self.state.get("leds", True) is False:

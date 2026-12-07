@@ -267,3 +267,32 @@ def test_ready_needs_no_display_mode():
         assert pixels.ready(pygame.Surface((2, 2), pygame.SRCALPHA, 32)).get_at((0, 0))[3] == 0
     finally:
         pixels.FRAME = None
+
+
+def test_in_dot_matrix_only_the_chosen_row_is_inverse(rig, ui):
+    """The canvas is cleared through the Painter, so a row chosen in an earlier frame is not still marked."""
+    rig.app.look = looks.make("dotmatrix")
+    rig.press("x")
+    for _ in range(3):
+        rig.press("down")
+        ui.frame(ui.display)
+        rig.press("up")
+        ui.frame(ui.display)
+    assert len(ui.p._marks) == 1
+    moved = pygame.image.tobytes(ui.display, "RGB")
+    ui._sig = None
+    ui.frame(ui.display)
+    assert pygame.image.tobytes(ui.display, "RGB") == moved  # the same as drawn afresh
+
+
+@pytest.mark.parametrize("name", ["plain", "dotmatrix"])
+def test_wrapped_lines_fit_in_each_look(rig, ui, name):
+    from brick_ui import pixelfont
+
+    rig.app.look = looks.make(name)
+    ui.frame(ui.display)
+    text = "The page closes when you leave this screen. Use it on your own wifi only, and keep it to yourself."
+    for size, width in ((2, 560), (3, 896)):
+        lines = ui.wrap(text, size, width)
+        assert " ".join(lines) == text
+        assert all(pixelfont.width(line, size, ui.p.look.snap) <= width for line in lines)

@@ -6,7 +6,7 @@ import pygame
 import pytest
 from brick_ui import looks
 
-from tapedeck.app import SHELL_COLS, SHELLS, grid_step
+from tapedeck.app import SHELL_COLS, SHELLS
 
 ART = Path(__file__).parent.parent / "art"
 
@@ -43,8 +43,13 @@ def test_options_is_a_page_of_sections(rig):
     tiles = rig.app.option_tiles()
     assert [t[0] for t in tiles] == ["music", "tape", "screen", "server"]
     assert [t[1] for t in tiles] == ["Music", "Tape", "Screen", "Server"]
+    from brick_ui.pictures import PICTURES
+
+    import tapedeck.ui  # noqa: F401  (Tape Deck's own pictures are added with it)
+
     for key, label, picture, about, value in tiles:
-        assert picture and about and len(about) <= 45  # dot-matrix fits about 45 letters on a line
+        assert picture in PICTURES and about and len(about) <= 45  # dot-matrix fits about 45 letters on a line
+    assert [t[2] for t in tiles] == ["speaker", "cassette", "screen", "link"]
 
 
 def test_each_section_has_its_own_rows(rig):
@@ -171,18 +176,32 @@ def test_random_can_be_picked_again(rig):
     assert rig.app.shell == "random"
 
 
-def test_the_grid_moves_round_its_rows_and_columns():
-    n, cols = 18, 5  # rows of 5, the last of 3
-    assert grid_step(0, n, cols, "right") == 1
-    assert grid_step(17, n, cols, "right") == 0
-    assert grid_step(0, n, cols, "left") == 17
-    assert grid_step(2, n, cols, "down") == 7
-    assert grid_step(17, n, cols, "down") == 2  # down a column, and round to its top
-    assert grid_step(13, n, cols, "down") == 3  # the last row is short: column 3 ends at 13
-    assert grid_step(4, n, cols, "up") == 14
-    assert grid_step(2, n, cols, "up") == 17
-    assert grid_step(7, n, cols, "a") == 7
-    assert grid_step(0, 1, cols, "down") == 0
+def test_the_picker_moves_as_brick_uis_grid_does(rig):
+    """brick-ui's grid_move: along the rows and on to the next, up and down a row, never past either end."""
+    open_section(rig, "tape")
+    to_row(rig, "SHELL")
+    rig.press("a")
+    rig.press("left", "up")
+    assert rig.app.shell_cursor == 0
+    rig.press("right", "right", "down")
+    assert rig.app.shell_cursor == 2 + SHELL_COLS
+    rig.press("down", "down")
+    assert rig.app.shell_cursor == 17  # the last row is short: down goes to its last tape
+    rig.press("right", "down")
+    assert rig.app.shell_cursor == 17
+
+
+def test_the_screen_section_has_mesh_in_the_vfd_look(rig):
+    open_section(rig, "screen")
+    to_row(rig, "LOOK")
+    while rig.app.look.name != "vfd":
+        rig.press("right")
+    rows = names(rig.app.section_rows())
+    assert rows[:4] == ["LOOK", "COLOUR", "DIMMER", "MESH"] and "Screen off" in rows
+    mesh = rig.app.look.mesh_name
+    to_row(rig, "MESH")
+    rig.press("right")
+    assert rig.app.look.mesh_name != mesh
 
 
 # drawing
@@ -229,8 +248,9 @@ def test_the_picker_shows_the_shells_in_their_true_colours(rig, ui):
     rig.app.show("shells")
     ui._sig = None
     ui.draw()
-    assert len(ui.kept) == len(rig.app.shell_tiles())  # each picture is kept out of the look
-    assert all(r.size == THUMB for r in ui.kept)
+    assert len(ui.kept) == len(rig.app.shell_tiles())  # each picture is kept out of the look, all on one page
+    assert len({r.size for r in ui.kept}) == 1 and all(r.w <= THUMB[0] and r.h <= THUMB[1] for r in ui.kept)
+    assert not ui.p.over  # and not left for brick-ui to put on top as well
 
 
 def test_moving_in_the_picker_redraws(rig, ui):
