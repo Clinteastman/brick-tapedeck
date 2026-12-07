@@ -8,6 +8,7 @@ which the app scales and layers as it draws but does not keep a copy of.
 import pygame
 
 from .eject import AT
+from .pixels import smoothscale
 
 SIZE = (176, 104)  # a tape's picture in the picker
 PROGRESS = 0.4  # how far through the tape is, for the packs
@@ -25,4 +26,4 @@ def picture(cassette, deck, shell, fonts, fit, size=SIZE):
         frame.blit(deck, (0, 0))
     cassette.draw(frame, AT, PROGRESS)
     tape = frame.subsurface(pygame.Rect(AT, cassette.size)).copy()
-    return pygame.transform.smoothscale(tape, size)
+    return smoothscale(tape, size)

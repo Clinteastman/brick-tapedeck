@@ -338,23 +338,35 @@ def test_artwork_always_fills_the_label(size):
 
 
 @pytest.mark.parametrize("size", [(1, 1), (5, 1), (1, 5)])
-def test_a_cover_one_pixel_high_or_wide_never_goes_to_smoothscale(monkeypatch, size):
+def test_a_picture_one_pixel_high_or_wide_never_goes_to_smoothscale(monkeypatch, size):
     """pygame's smoothscale can read past the end of a picture 1 pixel high and crash (it did, now and then, in
-    the 1 x 1 test above): such a cover is made 2 pixels first."""
+    the 1 x 1 test above): such a picture is made 2 pixels first, by the one smoothscale the app uses."""
     pygame = pytest.importorskip("pygame")
     from tapedeck import covers
+    from tapedeck.pixels import smoothscale
 
     real = pygame.transform.smoothscale
 
-    def careful(picture, size):
+    def careful(picture, size, *dest):
         assert min(picture.get_size()) > 1
-        return real(picture, size)
+        return real(picture, size, *dest)
 
     monkeypatch.setattr(pygame.transform, "smoothscale", careful)
     picture = pygame.Surface(size)
     picture.fill((200, 10, 10))
     assert covers.fill(picture, (888, 384)).get_at((0, 0))[:3] == (200, 10, 10)
     covers.strongest(picture)
+    into = pygame.Surface((30, 20))
+    assert smoothscale(picture, (30, 20), into) is into and into.get_at((29, 19))[:3] == (200, 10, 10)
+
+
+def test_every_smoothscale_in_the_app_is_the_safe_one():
+    """Master: anything could feed smoothscale a picture 1 pixel high (labels, shells, glass), not only a cover."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    direct = [p.name for p in (root / "tapedeck").glob("*.py") if p.name != "pixels.py" and "transform.smoothscale" in p.read_text()]
+    assert not direct and "transform.smoothscale" not in (root / "main.py").read_text()
 
 
 def test_artwork_stops_at_the_reel_holes(monkeypatch):

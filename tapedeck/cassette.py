@@ -16,7 +16,7 @@ import pygame
 
 from . import heap
 from .eject import AT as DECK_AT
-from .pixels import ready
+from .pixels import ready, smoothscale
 from .seethrough import REST, TRAVEL, Inside, Kept, Still, cut_out, make_glass, soft_deck
 
 ART = Path(__file__).resolve().parent.parent / "art"
@@ -106,7 +106,7 @@ class Cassette:
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
         load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
         self._sideb_roll = self._roll_art = load("taperoll")
-        turning = lambda n, size: pygame.transform.smoothscale(ready(pygame.image.load(str(art / "deck" / f"{n}.png"))), (self._s(size),) * 2)  # noqa: E731
+        turning = lambda n, size: smoothscale(ready(pygame.image.load(str(art / "deck" / f"{n}.png"))), (self._s(size),) * 2)  # noqa: E731
         self._parts = {"spool": turning("spool", 120), "sprocket": turning("sprocket", 72), "light": turning("light", 120)}
         self._turned = {}
         self._rolls = {}
@@ -117,7 +117,7 @@ class Cassette:
         full = pygame.Surface(NATIVE, pygame.SRCALPHA)
         full.blit(load("tapeA"), PLATE_AT)
         full.blit(load("tapeBase"), (0, 0))
-        self._original = pygame.transform.smoothscale(full, self.size)
+        self._original = smoothscale(full, self.size)
         self.angle = [0.0, 0.0]
         self.shell = self.sticker = None
         self.use(ORIGINAL)
@@ -202,7 +202,7 @@ class Cassette:
             folder = self._folder / "shells"
             front = ready(pygame.image.load(str(folder / f"{spec['file']}.jpg")))
             front.blit(ready(pygame.image.load(str(folder / f"{spec['file']}-mask.png"))), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-            self._fronts[spec["name"]] = pygame.transform.smoothscale(front, self.size) if self.k != 1 else front
+            self._fronts[spec["name"]] = smoothscale(front, self.size) if self.k != 1 else front
         return self._fronts[spec["name"]]
 
     def _looks_for(self, spec):
@@ -244,7 +244,7 @@ class Cassette:
 
     def _roll_for(self, spec):
         pack = self._pack_art(spec)
-        return lambda size: pygame.transform.smoothscale(pack, (size, size))
+        return lambda size: smoothscale(pack, (size, size))
 
     def _stills_of(self, spec, rest=MAKE_REST, hold=True):
         """A see-through shell's (rest, travel) looks as pictures, with the packs as a tape starts: kept on the card,
@@ -458,7 +458,7 @@ class Cassette:
             out = []
             for name in ("shape", "wear", "under"):
                 img = ready(pygame.image.load(str(self._folder / "labels" / f"{name}{stage}{n}.png")))
-                img = pygame.transform.smoothscale(img, self.face)
+                img = smoothscale(img, self.face)
                 out.append(pygame.transform.flip(img, flip, False) if flip else img)
             self._labels[look] = out
         return self._labels[look]
@@ -526,8 +526,8 @@ class Cassette:
         paper = pygame.transform.rotozoom(paper, -0.6, 1)
         x0, y0, x1, y1 = self._info["low_strip" if self._spec.get("strip") == "low" else "strip"]
         if self.k != 1:
-            paper = pygame.transform.smoothscale(paper, (self._s(paper.get_width()), self._s(paper.get_height())))
-            shade = pygame.transform.smoothscale(shade, (self._s(shade.get_width()), self._s(shade.get_height())))
+            paper = smoothscale(paper, (self._s(paper.get_width()), self._s(paper.get_height())))
+            shade = smoothscale(shade, (self._s(shade.get_width()), self._s(shade.get_height())))
         centre = (self._s((x0 + x1) / 2), self._s((y0 + y1) / 2))
         front.blit(shade, shade.get_rect(center=(centre[0] + 2, centre[1] + 3)))
         front.blit(paper, paper.get_rect(center=centre))
@@ -708,5 +708,5 @@ class Cassette:
         if size not in self._rolls:
             if len(self._rolls) > 12:
                 self._rolls.clear()
-            self._rolls[size] = pygame.transform.smoothscale(self._roll_art, (size, size))
+            self._rolls[size] = smoothscale(self._roll_art, (size, size))
         return self._rolls[size]

@@ -22,7 +22,7 @@ import pygame
 
 from brick_ui import glass
 
-from .pixels import ready
+from .pixels import ready, smoothscale
 
 ROLLERS = ((110, 548), (882, 548))  # the guide rollers, as on the back
 ROLLER_R = 12
@@ -71,9 +71,9 @@ def soft_deck(deck, at, size):
     crop.fill((0, 0, 0))
     if deck is not None:
         crop.blit(deck, (0, 0), pygame.Rect(at, size))
-    small = pygame.transform.smoothscale(crop, (max(1, w // SOFT), max(1, h // SOFT)))
-    middle = pygame.transform.smoothscale(small, (max(1, w // 4), max(1, h // 4)))  # twice, so it is not blocky
-    out = pygame.transform.smoothscale(middle, size)
+    small = smoothscale(crop, (max(1, w // SOFT), max(1, h // SOFT)))
+    middle = smoothscale(small, (max(1, w // 4), max(1, h // 4)))  # twice, so it is not blocky
+    out = smoothscale(middle, size)
     out.fill(DIM, special_flags=pygame.BLEND_RGB_MULT)
     return out
 

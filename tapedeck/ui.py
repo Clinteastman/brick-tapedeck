@@ -25,6 +25,7 @@ from .dottape import AREA as TAPE_AREA
 from .dottape import DotTape, IconTape
 from .covers import Covers
 from .eject import AREA, DROP, FADE, FAST, IN, LAY, OUT, Eject
+from .pixels import smoothscale
 from .shelf import ACTIONS, ROWS
 from .voice import IDLE, LISTENING
 
@@ -228,7 +229,7 @@ class UI:
             places = self.frame(screen.surface)
             if places and screen.real is not None:  # a screen of another size: scaled to fit
                 screen.real.fill((0, 0, 0))
-                pygame.transform.smoothscale(screen.surface, screen.box.size, screen.real.subsurface(screen.box))
+                smoothscale(screen.surface, screen.box.size, screen.real.subsurface(screen.box))
             if places is True or (places and (screen.real is not None or self.screen is not screen.surface)):
                 pygame.display.flip()  # all of it: scaled, or a look whose glow reaches past the places
             elif places:
@@ -889,7 +890,7 @@ class UI:
         """A tape's picture at this size, made once."""
         if (key, size) in self._thumbs:
             return self._thumbs[key, size]
-        made = pygame.transform.smoothscale(self.thumb(key), size)
+        made = smoothscale(self.thumb(key), size)
         if key != ORIGINAL or self.eject.deck is not None:  # as thumb(): the Original again once the deck is there
             self._thumbs[key, size] = made
         return made
