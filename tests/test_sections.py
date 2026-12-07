@@ -90,6 +90,45 @@ def test_server_opens_the_settings_page(rig):
     rig.press("b")
 
 
+@pytest.mark.parametrize("key", ["music", "tape", "screen", "server", "extras"])
+def test_b_from_every_section_goes_back_to_the_options_page(rig, tmp_path, key):
+    """Chris: B in Server dropped him out of Options to the tape. B in every section, Server and Extras too,
+    steps back to the Options page, on the section it came from."""
+    from test_extras import make
+
+    from tapedeck.setup import Setup
+
+    rig.app.setup = Setup(rig.app.config, port=0)
+    rig.app.extras = make(tmp_path / "x")
+    rig.press("start")
+    keys = [t[0] for t in rig.app.option_tiles()]
+    assert key in keys
+    while keys[rig.app.option_cursor] != key:
+        rig.press("down")
+    rig.press("a")
+    assert rig.app.screen == {"server": "setup", "extras": "extras"}.get(key, "section")
+    rig.press("b")
+    assert rig.app.screen == "options" and keys[rig.app.option_cursor] == key
+    assert not rig.app.setup.open_now  # the settings page stops when it is left
+    rig.press("b")
+    assert rig.app.screen == "deck"
+
+
+def test_the_settings_page_opened_from_the_tape_goes_back_to_the_tape(make_rig):
+    """With no token, START on the tape opens the settings page straight away: B goes back to the tape."""
+    from tapedeck import client as net
+    from tapedeck.setup import Setup
+
+    rig = make_rig(token="")
+    rig.app.setup = Setup(rig.app.config, port=0)
+    rig.client.start()
+    rig.until(lambda: rig.client.state == net.NO_TOKEN)
+    rig.press("start")
+    assert rig.app.screen == "setup"
+    rig.press("b")
+    assert rig.app.screen == "deck" and not rig.app.setup.open_now
+
+
 def test_x_on_the_sections_is_the_speakers(rig):
     rig.press("start", "x")
     assert rig.app.screen == "players"
