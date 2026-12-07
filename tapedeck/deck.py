@@ -351,6 +351,16 @@ class Deck:
         media = (item or {}).get("media_item") or {}
         return media if media.get("media_type") == "track" and only_spotify(media) else {}
 
+    def coming(self):
+        """The song after this one, as far as the queue says (title, artist, album, year), or None."""
+        q = self.queue() or {}
+        item = q.get("next_item") if q.get("active") else None
+        media = (item or {}).get("media_item") or {}
+        if not media.get("name"):
+            return None
+        artist = ", ".join(a.get("name") or "" for a in media.get("artists") or [])
+        return media["name"], artist, (media.get("album") or {}).get("name") or "", _year(media)
+
     def song(self):
         """The address of the Spotify song that is playing, or "" for anything else."""
         return self._song().get("uri") or ""

@@ -103,9 +103,11 @@ class Eject:
         if self._loaded:
             self._deck, self._loaded = ready(self._loaded, alpha=False), None
 
-    def start(self, kind, now, speed=1.0):
+    def start(self, kind, now, speed=1.0, tape=None):
+        """tape: (the cassette's front, its whole picture) made ahead, so the first frame has nothing to make."""
         if self.ready:
-            self.kind, self._began, self._front, self._speed = kind, now, None, speed
+            self.kind, self._began, self._speed = kind, now, speed
+            self._front, self._tape = tape or (None, self._tape)
 
     def stop(self):
         self.kind = self._tape = self._front = None
