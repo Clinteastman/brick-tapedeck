@@ -391,3 +391,23 @@ def test_no_sound_out_chosen_or_key_sounds_off_means_no_looking(heard):
     rig.app._local.output = DONGLE
     rig.app.tick()
     assert rig.app._local.looked == 0
+
+
+def test_a_sound_still_to_come_can_be_dropped():
+    mixer, clock = FakeMixer(), Clock()
+    s = Sounds(SOUNDS, mixer=mixer, clock=clock)
+    s.play("insert", 0.3)
+    s.play("eject", 0.3)
+    s.drop("insert")
+    clock.now += 1
+    s.tick()
+    assert mixer.played == [("eject", 0)]
+
+
+def test_a_tape_cut_short_plays_no_stray_click(heard):
+    rig, mixer = heard
+    rig.app.sound("insert", 0.3)
+    rig.app.unsound("insert")
+    rig.app.sounds._clock = lambda: 1e12
+    rig.app.tick()
+    assert "insert" not in names(mixer)
