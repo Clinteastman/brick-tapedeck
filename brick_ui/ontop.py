@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import pygame
 
+from .smooth import smoothscale
+
 
 class Picture:
     def __init__(self, surf: pygame.Surface, at: pygame.Rect):
@@ -170,7 +172,7 @@ class Shadow:
 
     def soft(self, s: pygame.Surface) -> None:
         if self.box.w > 0 and self.box.h > 0:
-            patch = pygame.transform.smoothscale(blob(self.darkness, self.soft_part), self.box.size)
+            patch = smoothscale(blob(self.darkness, self.soft_part), self.box.size)
             s.blit(patch, self.box, special_flags=pygame.BLEND_MULT)
 
     def gpu(self, screen) -> None:

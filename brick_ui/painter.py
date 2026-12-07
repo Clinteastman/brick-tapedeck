@@ -17,6 +17,7 @@ import pygame
 
 from . import areas
 from . import pixelfont
+from .smooth import smoothscale
 from . import glass as _glass
 from . import looks as _looks
 from . import ontop as _ontop
@@ -832,7 +833,7 @@ def picture_surface(img, w: int, h: int, look: _looks.Look | None = None) -> pyg
             iw, ih = img.get_size()
             scale = min(w / iw, h / ih)
             size = (max(1, int(iw * scale)), max(1, int(ih * scale)))
-            small = pygame.transform.smoothscale(ready(img) if img.get_alpha() else img, size) \
+            small = smoothscale(ready(img) if img.get_alpha() else img, size) \
                 if size != (iw, ih) else img
             surf = look.surface(small)
         else:

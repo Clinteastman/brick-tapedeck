@@ -10,6 +10,8 @@ import zlib
 
 import pygame
 
+from .smooth import smoothscale
+
 
 def clipped(rects, bounds: pygame.Rect) -> list[pygame.Rect]:
     """The rects inside bounds, empty ones left out."""
@@ -159,7 +161,7 @@ def up(small: pygame.Surface, n: int, at: int, area: pygame.Rect) -> pygame.Surf
     if x1 <= x0 or y1 <= y0:
         return out
     kw, kh = x1 - x0 + 1, y1 - y0 + 1
-    big = pygame.transform.smoothscale(small.subsurface((x0, y0, kw, kh)), (n * (kw - 1), n * (kh - 1)))
+    big = smoothscale(small.subsurface((x0, y0, kw, kh)), (n * (kw - 1), n * (kh - 1)))
     out.blit(big, (at + n * x0 - area.x, at + n * y0 - area.y))
     return out
 

@@ -6,6 +6,7 @@ bench), they stay as loaded.
 """
 
 import pygame
+from brick_ui.smooth import smoothscale  # noqa: F401  the one safe smoothscale (a 1-pixel picture could crash): use it
 
 FRAME = None  # the surface the app draws on, when there is no display mode (brick-ui's GPU path)
 
@@ -30,15 +31,3 @@ def ready(surf, alpha=True):
     if not alpha and out.get_masks()[3]:  # the frame's layout has an alpha byte, even with blending off
         out.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MAX)
     return out
-
-
-def smoothscale(picture, size, dest=None):
-    """pygame's smoothscale, made safe: it can read past the end of a picture 1 pixel high and crash the app (an
-    access violation, now and then), so a picture under 2 x 2 is made 2 pixels first, with plain scale. Every
-    smoothscale in the app goes through here."""
-    w, h = picture.get_size()
-    if w < 2 or h < 2:
-        picture = pygame.transform.scale(picture, (max(w, 2), max(h, 2)))
-    if dest is None:
-        return pygame.transform.smoothscale(picture, size)
-    return pygame.transform.smoothscale(picture, size, dest)

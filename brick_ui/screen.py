@@ -25,6 +25,7 @@ import weakref
 
 import pygame
 
+from .smooth import smoothscale
 from .style import H, W
 
 MODES = ("auto", "gpu", "software")
@@ -145,7 +146,7 @@ class Screen:
                 p.finish(changed)
             if self.real is not None:
                 self.real.fill((0, 0, 0))
-                pygame.transform.smoothscale(self.surface, self.box.size, self.real.subsurface(self.box))
+                smoothscale(self.surface, self.box.size, self.real.subsurface(self.box))
             pygame.display.flip()
             self.shown_at = time.monotonic()
             return True

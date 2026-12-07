@@ -45,6 +45,7 @@ from array import array
 import pygame
 
 from . import ontop as _ontop
+from .smooth import smoothscale
 
 try:  # numpy is optional: the same result, the bend done by array lookups
     import numpy as _np
@@ -116,7 +117,7 @@ def _smoothed(s: pygame.Surface, k: int) -> pygame.Surface:
     if k <= 1:
         return s
     w, h = s.get_size()
-    return pygame.transform.smoothscale(pygame.transform.smoothscale(s, (max(1, w // k), max(1, h // k))), (w, h))
+    return smoothscale(smoothscale(s, (max(1, w // k), max(1, h // k))), (w, h))
 
 
 def _minus(a: pygame.Surface, b: pygame.Surface) -> pygame.Surface:
@@ -628,14 +629,14 @@ class Bake:
             eff.blit(gh, (0, 0), special_flags=add)
         if g.frost_in is not None:
             fk = g.frost_blur
-            fz = pygame.transform.smoothscale(pygame.transform.smoothscale(eff, (e.w // fk, e.h // fk)), e.size)
+            fz = smoothscale(smoothscale(eff, (e.w // fk, e.h // fk)), e.size)
             fz.blit(g.frost_in, (0, 0), e, special_flags=mul)
             eff.blit(g.frost_keep, (0, 0), e, special_flags=mul)
             eff.blit(fz, (0, 0), special_flags=add)
         if g.soft_mult is not None:
             at = (rb.x - e.x, rb.y - e.y)
             part = eff.subsurface((at, rb.size))
-            soft = pygame.transform.smoothscale(pygame.transform.smoothscale(part, (rb.w // k, rb.h // k)), rb.size)
+            soft = smoothscale(smoothscale(part, (rb.w // k, rb.h // k)), rb.size)
             soft.blit(g.soft_mult, (0, 0), rb, special_flags=mul)
             eff.blit(g.sharp_mult, at, rb, special_flags=mul)
             eff.blit(soft, at, special_flags=add)
@@ -715,7 +716,7 @@ def dome(size, top: int = 255, base: int = 0) -> pygame.Surface:
             if r2 <= 1:
                 v = round(base + (top - base) * (1 - r2))
                 small.set_at((x, y), (v, v, v))
-    return pygame.transform.smoothscale(small, (max(1, w), max(1, h)))
+    return smoothscale(small, (max(1, w), max(1, h)))
 
 
 def bands(size, angle: float = -30.0, width: int = 60, gap: int = 140, soft: float = 0.5, top: int = 255,
@@ -747,5 +748,5 @@ def bands(size, angle: float = -30.0, width: int = 60, gap: int = 140, soft: flo
         for x in range(sw):
             v = round(line[min(span - 1, max(0, int(x * n * ux + y * n * uy - lo)))])
             small.set_at((x, y), (v, v, v))
-    out = pygame.transform.smoothscale(small, (sw * n, sh * n)).subsurface((0, 0, w, h)).copy()
+    out = smoothscale(small, (sw * n, sh * n)).subsurface((0, 0, w, h)).copy()
     return out

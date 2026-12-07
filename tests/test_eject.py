@@ -515,4 +515,4 @@ def test_the_new_tape_starts_loading_as_the_old_one_goes_out(rig, ui, monkeypatc
     monkeypatch.setattr(ui.cassette, "ahead", lambda *a: asked.append(a))
     new_song(rig, ui)
     n = rig.app.deck.now()
-    assert ui.eject.kind == OUT and asked[-1][2:] == (n.album or n.title, n.year)
+    assert ui.eject.kind == OUT and asked[-1][2:] == (n.album or n.title, n.year, True)  # urgent: it loads as it goes out

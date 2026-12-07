@@ -31,6 +31,7 @@ import math
 import pygame
 
 from .. import areas, native
+from ..smooth import smoothscale
 from .base import DIMMER_TOP, TEXT_FROM, Look, Preset, blend_fill
 
 PHOSPHOR = (110, 255, 225)
@@ -391,9 +392,9 @@ class Vfd(Look):
         if keep or self.glow is None or self._frame % self.glow_every == 0:
             if keep:
                 self._lit = s.copy()
-            self._near = pygame.transform.smoothscale(pygame.transform.scale(s, (w // 2, h // 2)),
+            self._near = smoothscale(pygame.transform.scale(s, (w // 2, h // 2)),
                                                       (w // NEAR_SHRINK, h // NEAR_SHRINK))
-            self._far = pygame.transform.smoothscale(self._near, (max(1, w // FAR_SHRINK), max(1, h // FAR_SHRINK)))
+            self._far = smoothscale(self._near, (max(1, w // FAR_SHRINK), max(1, h // FAR_SHRINK)))
             v2 = round(255 * FAR_GLOW)
             blend_fill(self._far, (v2, v2, v2), pygame.BLEND_MULT)
             self._comb = self._combined(self._near.get_rect())
@@ -428,9 +429,9 @@ class Vfd(Look):
         for a in cells:
             half = pygame.transform.scale(self._lit.subsurface(a), (a.w // 2, a.h // 2))
             near = areas.scaled(a, NEAR_SHRINK)
-            pygame.transform.smoothscale(half, near.size, self._near.subsurface(near))
+            smoothscale(half, near.size, self._near.subsurface(near))
             far = areas.scaled(a, FAR_SHRINK)
-            pygame.transform.smoothscale(self._near.subsurface(near), far.size, self._far.subsurface(far))
+            smoothscale(self._near.subsurface(near), far.size, self._far.subsurface(far))
             blend_fill(self._far, (v2, v2, v2), pygame.BLEND_MULT, far)
         n = FAR_SHRINK // NEAR_SHRINK
         small = self._near.get_rect()
@@ -453,9 +454,9 @@ class Vfd(Look):
         w, h = s.get_size()
         if self._size != (w, h):
             self.prepare((w, h))
-        near = pygame.transform.smoothscale(pygame.transform.scale(s, (w // 2, h // 2)),
+        near = smoothscale(pygame.transform.scale(s, (w // 2, h // 2)),
                                             (w // NEAR_SHRINK, h // NEAR_SHRINK))
-        far = pygame.transform.smoothscale(near, (max(1, w // FAR_SHRINK), max(1, h // FAR_SHRINK)))
+        far = smoothscale(near, (max(1, w // FAR_SHRINK), max(1, h // FAR_SHRINK)))
         v1, v2 = round(255 * NEAR_GLOW), round(255 * FAR_GLOW)
         blend_fill(far, (v2, v2, v2), pygame.BLEND_MULT)
         blend_fill(near, (v1, v1, v1), pygame.BLEND_MULT)
@@ -515,6 +516,6 @@ def grow(onto: pygame.Surface, small: pygame.Surface, n: int) -> None:
     screen for the wide glow); scaled to n * (size - 1) + 1 and put (n - 1) // 2 in, the pixel centres line up
     (measured: under 1.5 px off anywhere)."""
     sw, sh = small.get_size()
-    big = pygame.transform.smoothscale(small, (n * (sw - 1) + 1, n * (sh - 1) + 1))
+    big = smoothscale(small, (n * (sw - 1) + 1, n * (sh - 1) + 1))
     at = (n - 1) // 2
     onto.blit(big, (at, at), special_flags=pygame.BLEND_ADD)
