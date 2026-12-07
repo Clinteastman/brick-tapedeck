@@ -467,8 +467,10 @@ class Pic:
 def picture_grid(p: Painter, pics: list[Pic], sel: int, cols: int = 6, rows: int = 3, top: int = TOP,
                  bottom: int = BOTTOM, t: float = 0.0) -> None:
     """Pictures in a grid, a page at a time, each with its name small under it: pick one (Tape Deck's tapes).
-    The chosen tile is edged in its colour, its name bright; the rest are edged in LINE, names dim. "1 of 2"
-    pages bottom right when there is more than one page. Move sel with grid_move()."""
+    The chosen tile is edged in its colour, its name bright; the rest are edged in LINE, names dim. A name too
+    wide for its tile goes on two lines, broken at spaces; then every tile keeps room for two, so the pictures stay
+    one size. "..." only for a word too wide for the tile. "1 of 2" pages bottom right when there is more than one
+    page. Move sel with grid_move()."""
     n = len(pics)
     if not n:
         return
@@ -480,6 +482,10 @@ def picture_grid(p: Painter, pics: list[Pic], sel: int, cols: int = 6, rows: int
     ch = (bottom - 30 - top) // rows
     font = p.letters(p.small)
     pad = max(8, 2 * p.look.snap)  # on a dot grid, two dots clear of the edge
+    room = cw - 2 * pad
+    names = [_name_lines(p, pic.label, room, font) for pic in pics]
+    step = line_step(p, font, font.get_height() + 2)
+    two = any(len(lines) > 1 for lines in names)  # one name on two lines: room for two in every tile
     for i in range(page, min(page + per, n)):
         k, pic = i - page, pics[i]
         on = i == sel
@@ -488,18 +494,36 @@ def picture_grid(p: Painter, pics: list[Pic], sel: int, cols: int = 6, rows: int
             p.chosen(box, pic.colour, 3, rest=LINE, bar=False)
         else:
             p.rect(LINE, box, 2)
-        name_y = box.bottom - pad - font.get_height()
+        name_y = box.bottom - pad - font.get_height() - (step if two else 0)
         art = pygame.Rect(box.x + pad, box.y + pad, box.w - 2 * pad, name_y - pad - box.y - pad)
-        if pic.image is not None:
+        if min(art.w, art.h) <= 8:  # a tile too small for a picture (many rows): only its name
+            pass
+        elif pic.image is not None:
             p.picture(pic.image, art)
         elif pic.picture:
             pictogram(p, pic.picture, art.centerx, art.centery, min(art.w, art.h) - 8, pic.colour, pic.data, on, t)
-        p.text(box.centerx, name_y, p.fit(pic.label, box.w - 2 * pad, font), font, pic.colour if on else DIM,
-               centre=True)
+        lines = names[i]
+        y = name_y + (step if two and len(lines) == 1 else 0)  # one line sits on the bottom one
+        for line in lines:
+            p.text(box.centerx, y, line, font, pic.colour if on else DIM, centre=True)
+            y += step
     pages = (n + per - 1) // per
     if pages > 1:
         p.text(RIGHT, clear_of_foot(p, bottom - 14, p.small), "%d of %d" % (page // per + 1, pages), p.small, DIM,
                right=True)
+
+
+def _name_lines(p: Painter, label: str, width: int, font) -> list[str]:
+    """A tile's name in one or two lines no wider than width, broken at spaces only; what is left past the
+    second line goes on it, and a line still too wide (one long word) ends in "..."."""
+    lines: list[str] = []
+    for word in label.split():
+        trial = (lines[-1] + " " + word) if lines else word
+        if lines and (p.width(trial, font) <= width or len(lines) == 2):
+            lines[-1] = trial
+        else:
+            lines.append(word)
+    return [p.fit(line, width, font) for line in lines] or [""]
 
 
 def grid_move(sel: int, n: int, cols: int, button: str) -> int:

@@ -1,11 +1,11 @@
 {
   "package": "brick_ui",
-  "version": "0.7.0",
-  "commit": "c950c75fe505d3d4179d10152422a6ed6d87134f",
+  "version": "0.7.1",
+  "commit": "0e4bf6a697e76cb67be0044b505cffa8cdb7375e",
   "synced": "2026-12-07",
   "from": "https://github.com/Clinteastman/brick-ui",
   "files": {
-    "__init__.py": "e60f23e500033fb65392b30ea38f2feaacd624929b58c90523266f1fd9963ee9",
+    "__init__.py": "005fd5ae04d8cddb1d600d1bc177a7020b50ddd534f40a73553aac5fa843f320",
     "areas.py": "e51b2a17d239cb89a3f1b54ddb132cdce659458ddedcd7314b7cdaa6ee24c581",
     "dots.py": "2193a582808463e08f5b7ccd10ac09b1e6e57325dceb2fb965a9567639cbc78d",
     "fonts.py": "2a65994a4eb8da5e2c8e97df22ae6f1516b3e74bba07166e0df2b1f635f22069",
@@ -28,7 +28,7 @@
     "ontop.py": "08eb00f8d1fa80820622a034049dfeffbe3615877301bf8e6d1d9f66d33e713a",
     "pacer.py": "74f0f46f07c4fc1aac4e48698a3e6d48031da4fe8b7c694d3eab3ac2f83be832",
     "painter.py": "c0032461c677ccfcac284ec4246bcf6b03ac41cd4886bf478bd05f4a938bec45",
-    "parts.py": "42710f12ee98272060e009a924e16175c7f2b8d43d1a4dd0047bdee8ccb1737a",
+    "parts.py": "be4a404475faf429330380ee7c6f5b94fae5b8b28300757fcb7de4f87dd240f3",
     "pictures.py": "6a4572bd52d035f0f372eeabda871dfc8381d44b25c9b8689c68db6f5f74d6bc",
     "pixelfont.py": "f7415ccb5db15dc9cc62529f2c42af89c1428078cc0c8b2b22a42656689fc104",
     "screen.py": "67da9c2292c8871a88a63c56a0b796b1f743736aa2ed9d28ee7aace0784b80c7",
