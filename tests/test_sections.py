@@ -284,19 +284,40 @@ def test_the_picker_names_are_short(rig):
     assert all(len(word) <= 8 for name in names for word in name.split())  # dot-matrix fits 8 letters a line
 
 
-@pytest.mark.parametrize("name", ["plain", "vfd"])
+@pytest.mark.parametrize("name", looks.READY)
 def test_no_picker_name_is_cut_short(rig, ui, name):
-    from brick_ui import parts
-    from brick_ui.style import LEFT, RIGHT
-
+    """Master: no "..." anywhere. Every word of every name is drawn, on one line or two, on every page."""
     rig.app.look = looks.make(name)
-    ui.frame(ui.display)
-    p = ui.p
-    room = (RIGHT - LEFT - 16 * (SHELL_COLS - 1)) // SHELL_COLS - 2 * max(8, 2 * p.look.snap)
-    font = p.letters(p.small)
+    ui.frame(ui.display)  # the painter takes the new look
+    rig.app.show("shells")
+    drawn = []
+    text = ui.p.text
+    ui.p.text = lambda x, y, words, *a, **k: drawn.append(words) or text(x, y, words, *a, **k)
+    for at in (0, len(rig.app.shell_tiles()) - 1):  # the first page and the last
+        rig.app.shell_cursor = at
+        ui._sig = None
+        ui.draw()
+    assert not [words for words in drawn if "..." in words]
+    shown = " ".join(drawn).split()
     for _, label in rig.app.shell_tiles():
-        assert p.fit(label, room, font) == label
-    assert parts.picture_grid  # brick-ui's grid draws them
+        assert all(word in shown for word in label.split()), label
+
+
+def test_dot_matrix_shows_fewer_tapes_a_page_so_they_stay_big(rig, ui):
+    """Two-line names take room from the pictures; on dot-matrix the picker shows 3 rows a page, not 4."""
+    from tapedeck.ui import THUMB
+
+    sizes = {}
+    for name in ("plain", "dotmatrix"):
+        rig.app.look = looks.make(name)
+        ui.frame(ui.display)
+        rig.app.shell_cursor = 0
+        rig.app.show("shells")
+        ui._sig = None
+        ui.draw()
+        sizes[name] = (len(ui.kept), ui.kept[0].w)
+    assert sizes["plain"][0] == len(rig.app.shell_tiles()) and sizes["dotmatrix"][0] == 3 * SHELL_COLS
+    assert sizes["dotmatrix"][1] >= THUMB[0] * 0.75
 
 
 def test_the_picker_says_which_tape_is_in_use(rig, ui):

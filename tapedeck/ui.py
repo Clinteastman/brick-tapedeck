@@ -49,7 +49,7 @@ SPEAKER_ROWS = 7  # the most the Speakers screen has room for
 STRIP_AT = 468  # the Options page's rule over the chosen section's name, clear of the mini bar under it
 TILE_MOVES = 8  # times a second the chosen section's picture moves
 THUMB = thumbs.SIZE  # a tape's picture in the picker, baked by tools/make_thumbs.py
-SHELL_ROWS = 4  # the picker: 4 rows of 5, all 18 tapes on one page
+SHELL_ROWS = 4  # the picker: 4 rows of 5, all 18 tapes on one page (3 rows, 2 pages on dot-matrix)
 
 
 def off_screen(first, shown, total):
@@ -774,10 +774,11 @@ class UI:
         at = min(a.shell_cursor, len(tiles) - 1)
         self.p.title("Pick a tape", right="In use: " + dict(tiles).get(a.shell, ""))
         pics = [parts.Pic(name, self.thumb(key)) for key, name in tiles]
+        rows = SHELL_ROWS - 1 if self.p.look.snap > 1 else SHELL_ROWS  # dot-matrix names take two lines: 3 rows a page
         first = len(self.p.over)
-        parts.picture_grid(self.p, pics, at, SHELL_COLS, SHELL_ROWS, top=TOP + 6)
-        page = at // (SHELL_COLS * SHELL_ROWS) * (SHELL_COLS * SHELL_ROWS)
-        shown = [key for key, _ in tiles[page : page + SHELL_COLS * SHELL_ROWS] if self.thumb(key) is not None]
+        parts.picture_grid(self.p, pics, at, SHELL_COLS, rows, top=TOP + 6)
+        page = at // (SHELL_COLS * rows) * (SHELL_COLS * rows)
+        shown = [key for key, _ in tiles[page : page + SHELL_COLS * rows] if self.thumb(key) is not None]
         for key, made in zip(shown, self.p.over[first:]):
             place = pygame.Rect(made.at)
             self.screen.blit(self._sized(key, place.size), place)
