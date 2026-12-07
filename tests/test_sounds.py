@@ -25,7 +25,10 @@ class FakeChannel:
 
 class FakeSound:
     def __init__(self, mixer, name):
-        self.mixer, self.name = mixer, name
+        self.mixer, self.name, self.volume = mixer, name, 1.0
+
+    def set_volume(self, volume):
+        self.volume = volume
 
     def play(self, loops=0):
         self.mixer.played.append((self.name, loops))
@@ -322,6 +325,73 @@ def test_key_sounds_can_be_turned_off_in_options(heard):
     rig.app.sound("eject")
     assert mixer.played == []
     assert rig.app.state.get("key_sounds") is False
+
+
+def test_key_volume_is_under_key_sounds_and_starts_as_loud_as_before(heard):
+    rig, mixer = heard
+    rows = [(r[0], r[1]) for r in rig.app.section_rows("music")]
+    at = [name for name, _ in rows].index("Key sounds")
+    assert rows[at + 1] == ("Key volume", "10 of 10")
+    rig.app.tick()
+    rig.app.sound("play")
+    assert rig.app.sounds._sounds["play"].volume == 1.0
+
+
+def test_key_volume_turns_down_only_the_key_sounds_and_is_saved(heard):
+    rig, mixer = heard
+    open_section(rig, "music")
+    to_row(rig, "Key volume")
+    rig.press("left", "left", "left")
+    assert dict((r[0], r[1]) for r in rig.app.section_rows("music"))["Key volume"] == "7 of 10"
+    assert rig.app.state.get("key_volume") == 7
+    assert {name: sound.volume for name, sound in rig.app.sounds._sounds.items()} == dict.fromkeys(NAMES, 0.7)
+    assert names(mixer) == ["play", "play", "play"]  # a clunk at each step, to hear how loud
+
+
+def test_key_volume_goes_round_like_the_dimmer(heard):
+    rig, _ = heard
+    open_section(rig, "music")
+    to_row(rig, "Key volume")
+    rig.press("right")
+    assert rig.app.key_volume == 1
+    rig.press("left")
+    assert rig.app.key_volume == 10
+
+
+def test_a_saved_key_volume_is_used_from_the_start(heard):
+    rig, mixer = heard
+    rig.app.state.set("key_volume", 3)
+    rig.app.tick()
+    rig.app.sound("eject")
+    assert rig.app.sounds._sounds["eject"].volume == pytest.approx(0.3)
+
+
+@pytest.mark.parametrize("saved", [0, 11, "5", None, 4.5])
+def test_a_key_volume_that_makes_no_sense_is_the_loudest(heard, saved):
+    rig, _ = heard
+    rig.app.state.set("key_volume", saved)
+    assert rig.app.key_volume == 10
+
+
+def test_turning_the_key_volume_down_quietens_a_whirr_going_round():
+    mixer = FakeMixer()
+    sounds = Sounds(SOUNDS, mixer=mixer)
+    sounds.wind("ffwd")
+    sounds.loudness(0.4)
+    assert sounds._sounds["ffwd"].volume == 0.4
+    sounds.loudness(2)
+    assert sounds.level == 1.0
+
+
+def test_sounds_opened_again_on_another_output_keep_the_key_volume():
+    mixer = FakeMixer()
+    sounds = Sounds(SOUNDS, mixer=mixer)
+    sounds.start()
+    sounds.tick()
+    sounds.loudness(0.5)
+    sounds.use(DONGLE)
+    sounds.tick()
+    assert sounds._sounds["play"].volume == 0.5
 
 
 class Local:
