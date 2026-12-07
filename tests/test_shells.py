@@ -8,7 +8,7 @@ import pytest
 
 from tapedeck.cassette import ORIGINAL, PLATE_AT, REELS, Cassette, kinds
 from tapedeck.eject import AT as TAPE_AT
-from tapedeck.seethrough import MAPS
+from tapedeck.seethrough import MAPS, Still
 from test_looks import gpu  # noqa: F401  (the GPU path, as on the Brick)
 
 ART = Path(__file__).parent.parent / "art"
@@ -314,9 +314,13 @@ def test_a_see_through_shell_has_both_looks_made_in_the_background_as_a_tape_sta
     tape.prepare("clear", 0.3)
     tape._making["clear"].join()
     tape.use("clear")
-    assert tape.inside.settled and tape.travel.settled and not tape.bending
+    assert tape.inside.settled and tape.travel.settled and not tape.bending  # as pictures, made ahead
     assert tape.inside.sizes == tape.travel.sizes == tape._sizes(0.0)  # the packs follow the song from there
-    assert tape.inside.glass is tape.travel.glass  # made once for both
+    tape.prepare("clear", 0.3)  # home: its glass goes on, to bend on from those pictures
+    tape._making["clear"].join()
+    assert not tape.ripen()  # nothing to see changes
+    assert tape.inside.glass is not None and tape.inside.glass is tape.travel.glass  # made once for both
+    assert tape.inside.settled and tape.travel.settled
 
 
 def test_a_see_through_look_is_made_in_short_goes_so_the_reels_keep_their_frames(tape, monkeypatch):
@@ -397,9 +401,13 @@ def test_a_see_through_shell_is_made_in_the_background_before_it_goes_on(tape):
     tape.prepare("smoked-band")
     tape.prepare("smoked-band")  # once
     tape._making["smoked-band"].join()
-    made = tape._looks["smoked-band"]
     tape.use("smoked-band")
-    assert (tape.inside, tape.travel) == made and not tape._making
+    assert (tape.inside, tape.travel) == tape._stills["smoked-band"] and not tape._making  # its pictures, at once
+    assert isinstance(tape.inside, Still) and tape.inside.settled and tape.travel.settled
+    tape.prepare("smoked-band")  # home: the looks with their glass, from those pictures
+    tape._making["smoked-band"].join()
+    assert not tape.ripen() and (tape.inside, tape.travel) == tape._benders["smoked-band"]
+    assert tape.inside.glass is not None and tape.inside.settled
     tape.prepare("smoked-band")  # already made: nothing to do
     tape.prepare("white")  # a solid shell: nothing to make
     assert not tape._making
@@ -415,7 +423,7 @@ def test_a_see_through_shell_made_for_nothing_is_kept_for_later(tape):
     assert list(tape._making) == ["clear"]
     tape._making["clear"].join()
     tape.prepare("white")  # a solid shell now: nothing is made, and the two made are kept for later
-    assert not tape._making and set(tape._looks) == {"smoked-band", "clear"}
+    assert not tape._making and set(tape._stills) == {"smoked-band", "clear"}
 
 
 def test_a_see_through_tape_fades_into_its_travel_look_goes_out_and_in_in_it_then_fades_into_its_look_at_rest(rig):
@@ -444,12 +452,16 @@ def test_a_see_through_tape_fades_into_its_travel_look_goes_out_and_in_in_it_the
     assert ui.eject.kind == OUT and ui._old and ui._fading == TURN  # fading into its travel look, not moving yet
     tape = lambda: pygame.image.tobytes(ui.screen.subsurface(pygame.Rect(TAPE_AT, ui.cassette.size)), "RGB")  # noqa: E731
     seen = [pygame.image.tobytes(rest.subsurface(pygame.Rect(TAPE_AT, ui.cassette.size)), "RGB")]
-    start = ui._faded
+    start, steps, real = ui._faded, [], ui.eject.step
+    ui.eject.step = lambda *a: steps.append(1) or real(*a)
     for k in (0.5, 0.95):
         ui.now[0] = start + TURN * k
-        ui.draw()
+        shown = ui.draw()
         assert ui.eject.kind == OUT and ui._old
+        assert shown == [pygame.Rect(TAPE_AT, ui.cassette.size)]  # only the tape is blended and shown
         seen.append(tape())
+    assert not steps  # the tape sits as it was drawn: not drawn again each frame
+    del ui.eject.step
     assert len(set(seen)) == 3  # from its look at rest, through half and half, into its travel look
     ui.now[0] = start + TURN + 0.01
     ui.draw()
@@ -490,7 +502,7 @@ def test_a_see_through_shells_looks_are_kept_on_the_card_and_load_at_once(tmp_pa
     first._making["clear-band"].join()
     kept = sorted(p.name.split("-")[2] for p in tmp_path.glob("clear-band-*.look"))
     assert kept == ["rest", "travel"]
-    made = [pygame.image.tobytes(i.view, "RGB") for i in first._looks["clear-band"]]
+    made = [pygame.image.tobytes(i.view, "RGB") for i in first._stills["clear-band"]]
     bends = []
     real = glass.Bake.work
     monkeypatch.setattr(glass.Bake, "work", lambda self, ms=3.0: bends.append(ms) or real(self, ms))
@@ -558,7 +570,24 @@ def test_the_see_through_shells_are_all_made_and_kept_while_the_tape_sits(tmp_pa
     tape._premaking.join(120)
     for name in SEE:
         assert [len(list(tmp_path.glob(f"{name}-{kind}-*.look"))) for kind in ("rest", "travel")] == [1, 1], name
-    assert not tape._looks  # only kept, not held
+    assert not tape._stills and not tape._benders  # only kept, not held
+
+
+@pytest.mark.premake
+def test_a_new_card_makes_this_tape_and_the_next_first(tmp_path, monkeypatch):
+    """After an install the card has none kept: this tape's and the next tape's looks are made before the rest."""
+    from tapedeck import cassette
+
+    monkeypatch.setattr(cassette, "IDLE_REST", 0.0)
+    made, real = [], Cassette._stills_of
+    monkeypatch.setattr(Cassette, "_stills_of", lambda self, spec, *a, **k: made.append(spec["name"]) or real(self, spec, *a, **k))
+    tape = Cassette(ART, 1.0, tmp_path)
+    tape.use("smoked-band")
+    tape._ahead_key = ("clear-band", "art", "", None)  # the next song's shell, as the queue said
+    tape.idle = True
+    tape._premake()
+    tape._premaking.join(120)
+    assert made[:2] == ["smoked-band", "clear-band"] and sorted(made) == sorted(SEE)
 
 
 def test_the_next_tape_is_loaded_ahead_so_putting_it_on_reads_nothing(tape, monkeypatch):
@@ -575,7 +604,7 @@ def test_the_next_tape_is_loaded_ahead_so_putting_it_on_reads_nothing(tape, monk
     monkeypatch.setattr(pygame.image, "load", nothing)
     assert tape.use("smoked-band")
     tape.set_label((tape.font,) * 3, "One", "Artist, Album", (200, 40, 40), None, lambda f, t, w: t, "Album", 1990)
-    assert tape.inside.settled and tape.travel.settled  # both its looks, bent, made ahead
+    assert isinstance(tape.inside, Still) and tape.inside.settled and tape.travel.settled  # both looks, made ahead
 
 
 def test_on_brick_speed_the_packs_keep_up_with_the_song(tape, monkeypatch):

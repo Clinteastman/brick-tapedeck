@@ -103,6 +103,7 @@ class Inside:
         self.bake = None
         self.still = None  # a bent view kept from before, shown until the glass comes
         self._still_sizes = None
+        self.cut = None  # the travel look's solid(), made once
         self._fresh = []  # unbent: the places drawn again since work() last said
 
     @property
@@ -132,7 +133,8 @@ class Inside:
         self.bake = glass.bake(self.behind)
         if self.still is not None:
             self.bake.queue.clear()  # the kept view is this bake, done
-            self.bake.surface.blit(self.still, (0, 0))
+            self.bake.surface.fill(0)  # its colours as they are: a travel look's alpha is its cut, not to blend by
+            self.bake.surface.blit(self.still, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
             self.bake.done = 1
             for i in (0, 1):
                 if self.sizes[i] != self._still_sizes[i]:
@@ -243,12 +245,40 @@ class Inside:
         return out
 
 
+class Still:
+    """A look kept on the card (or just made), shown as it is: what a see-through tape wears as it moves and lands,
+    with the packs as a tape starts, until its glass is made once it is home. The travel look has alpha: clear in its
+    holes and past its edge."""
+
+    glass = bake = None
+    settled = True
+
+    def __init__(self, picture, sizes):
+        self.view, self.sizes = picture, sizes
+
+    def packs(self, sizes, roll):
+        pass  # bent on once its glass is made
+
+    def work(self, ms):
+        return []
+
+
+def cut_out(inside):
+    """A travel look as a picture with alpha, cut to the tape's shape."""
+    if inside.cut is None:
+        inside.cut = inside.solid()
+    out = pygame.Surface(inside.view.get_size(), pygame.SRCALPHA)
+    out.blit(inside.view, (0, 0))
+    out.blit(inside.cut, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    return out
+
+
 class Kept:
     """Bent looks kept on the card, so that after the first time a see-through tape's looks load in a moment instead
     of being bent again. Each is kept under its shell, its look and a mark made of all that goes into it: the pack
     sizes, the shell's settings, its pictures, the deck and the glass code. None for the folder keeps nothing."""
 
-    MAGIC = b"TDLK"
+    MAGIC = b"TDL2"
 
     def __init__(self, folder):
         self.folder = Path(folder) if folder else None
@@ -277,10 +307,11 @@ class Kept:
         try:
             path = self._path(spec, kind, self._mark(art, spec, kind, sizes, size))
             data = path.read_bytes()
-            w, h = struct.unpack(">HH", data[4:8])
+            w, h, alpha = struct.unpack(">HHB", data[4:9])
             if data[:4] != self.MAGIC or (w, h) != tuple(size):
                 return None
-            picture = ready(pygame.image.frombytes(zlib.decompress(data[8:]), (w, h), "RGB"), alpha=False)
+            form = "RGBA" if alpha else "RGB"
+            picture = ready(pygame.image.frombytes(zlib.decompress(data[9:]), (w, h), form), alpha=bool(alpha))
             try:
                 os.utime(path)  # used: kept over ones that are not
             except OSError:
@@ -301,7 +332,9 @@ class Kept:
                 if old != path:
                     old.unlink(missing_ok=True)
             tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(self.MAGIC + struct.pack(">HH", *size) + zlib.compress(pygame.image.tobytes(picture, "RGB"), 1))
+            alpha = bool(picture.get_flags() & pygame.SRCALPHA)
+            pixels = pygame.image.tobytes(picture, "RGBA" if alpha else "RGB")
+            tmp.write_bytes(self.MAGIC + struct.pack(">HHB", *size, alpha) + zlib.compress(pixels, 1))
             os.replace(tmp, path)
             self._trim(path)
         except (OSError, pygame.error):

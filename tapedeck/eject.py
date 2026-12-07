@@ -110,6 +110,10 @@ class Eject:
             self.kind, self._began, self._speed = kind, now, speed
             self._front, self._tape = tape or (None, self._tape)
 
+    def waiting(self, now):
+        """Started, to begin later (after a fade): as it sits until then."""
+        return self.kind is not None and now < self._began
+
     def stop(self):
         self.kind = self._tape = self._front = None
 

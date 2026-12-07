@@ -24,7 +24,7 @@ from .cassette import ORIGINAL, Cassette
 from .dottape import AREA as TAPE_AREA
 from .dottape import DotTape, IconTape
 from .covers import Covers
-from .eject import DROP, FADE, FAST, IN, LAY, OUT, Eject
+from .eject import AREA, DROP, FADE, FAST, IN, LAY, OUT, Eject
 from .shelf import ACTIONS, ROWS
 from .voice import IDLE, LISTENING
 
@@ -108,7 +108,7 @@ class UI:
         self._song = None  # the song the tape on the deck is for
         self._swap = False  # the tape going out is to come straight back in with the new song
         self._waited = None  # when the deck, empty, began to wait for the new song's cover
-        self._faded, self._fading = 0.0, FADE
+        self._faded, self._fading, self._area = 0.0, FADE, None
         self._label = None
         self._last_cover = None  # (song, picture) last drawn
         app.colour_of = self._colour_of
@@ -326,7 +326,7 @@ class UI:
             n = a.deck.now()
             self.cassette.prepare(a.shell_for("|".join(str(x or "") for x in (n.title or "Nothing playing", n.artist, n.album))), self._progress(n))
             if a.screen == DECK and self.cassette.ripen():  # made: it fades into its bent look
-                self._fade(now, LAND)
+                self._fade(now, LAND, self._tape_rect())
             coming = a.deck.coming() if n.duration and n.duration - n.elapsed < AHEAD else None
             if coming:
                 self._ahead(*coming)
@@ -337,13 +337,14 @@ class UI:
         self.eject.prepare()
         if self.eject.kind == OUT:
             # the deck stays as it was until the tape is out of it
-            place = self.eject.step(self.screen, now, self.cassette, self._progress(self.app.deck.now()))
+            waiting = self._old is not None and self._new is not None and self.eject.waiting(now)  # drawn once
+            place = AREA if waiting else self.eject.step(self.screen, now, self.cassette, self._progress(self.app.deck.now()))
             if place:
                 if self.app.deck.toast:
                     self._draw_over()  # or it would be behind the tape
                 if self._old:  # a see-through tape, from its look at rest into its travel look
-                    self._blend(now, True)
-                    return True
+                    self._blend(now, not waiting)
+                    return [self._area or place]
                 return [place]
             if not self._swap:
                 self._fade(now)
@@ -382,32 +383,39 @@ class UI:
                 if self.app.deck.toast:
                     self._draw_over()  # or it would be behind the tape
                 return changed or [place, *readout]
-            if self.cassette.inside:  # a see-through tape, home: from its unbent slide into its look at rest
-                self._fade(now, LAND)
+            if self.cassette.inside:  # a see-through tape, home: from its travel look into its look at rest
+                self._fade(now, LAND, self._tape_rect())
             self._sig = None  # all of it again, to be sure
             return self.draw()
         if self.app.screen == DECK and not (self.app.deck.confirm or self.app.menu or self._banner()):
             places = self._animate(seconds, changed)
         if self._old:
             self._blend(now, changed)
-            return True
+            return True if changed or self._area is None else [self._area, *(places or [])]
         return changed or places
 
-    def _fade(self, now, seconds=FADE):
-        """From what is on the screen now to whatever is drawn next."""
-        self._old, self._new, self._faded, self._fading = self.screen.copy(), None, now, seconds
+    def _tape_rect(self):
+        return pygame.Rect(TAPE_AT, self.cassette.size)
+
+    def _fade(self, now, seconds=FADE, area=None):
+        """From what is on the screen now to whatever is drawn next. area: only that part (the tape) changes, so only
+        it is blended, which is quicker."""
+        self._area = area
+        self._old = (self.screen.subsurface(area) if area else self.screen).copy()
+        self._new, self._faded, self._fading = None, now, seconds
         self._sig = None
 
     def _blend(self, now, changed):
+        area = self._area or self.screen.get_rect()
         if changed or not self._new:
-            self._new = self.screen.copy()
-        self.screen.blit(self._new, (0, 0))
+            self._new = self.screen.subsurface(area).copy()
+        self.screen.blit(self._new, area)
         left = 1 - (now - self._faded) / self._fading
         if left <= 0:
             self._old = self._new = None
             return
         self._old.set_alpha(int(255 * left * left * (3 - 2 * left)))
-        self.screen.blit(self._old, (0, 0))
+        self.screen.blit(self._old, area)
 
     def _moving_tape(self, now):
         """A new song: the old tape comes out of the deck and the new one goes in, quickly. Going to the lists and
@@ -443,7 +451,7 @@ class UI:
             now = self._clock()
             turn = TURN if self.cassette.inside else 0.0
             if turn:
-                self._fade(now, turn)  # a see-through tape fades into its travel look, then comes out
+                self._fade(now, turn, self._tape_rect())  # a see-through tape fades into its travel look, then comes out
             self._move_tape(OUT, now, now + turn, tape)  # with the old label: the new one is drawn once the tape is out
         return now
 
