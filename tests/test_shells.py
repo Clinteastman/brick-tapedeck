@@ -423,7 +423,9 @@ def test_a_new_song_waits_out_of_the_deck_while_its_see_through_shell_is_made(ri
 
 def test_on_brick_speed_the_packs_keep_up_with_the_song(tape, monkeypatch):
     """Chris: the tape on a see-through shell stopped going from one reel to the other. On the Brick a bend step
-    takes about 1.1 ms (0.9 a ms, measured), and the packs fell behind. Here the bake runs at that speed."""
+    takes about 1.1 ms (0.9 a ms, measured), and the packs fell behind. Here the bake runs at that speed.
+    That rate is for numpy's steps, as on the Brick: without numpy a step is far smaller, so it does not apply."""
+    pytest.importorskip("numpy")
     from brick_ui import glass
 
     real = glass.Bake.work
