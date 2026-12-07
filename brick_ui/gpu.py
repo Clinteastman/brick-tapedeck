@@ -7,8 +7,8 @@ and each look's finish is a handful of texture draws with blend modes:
 - vfd: the frame times the mesh (MOD), plus a glow made by halving the frame on the GPU (each halving averages
   2 x 2 pixels, so it is a true blur) to 1/8 and 1/32 of the size and growing them back smoothly (ADD), plus the
   glass and the wires.
-- dotmatrix: the frame halved down to the dot grid (one pixel a dot), a small glow added, then drawn back at full
-  size with nearest pixels in the dot colours, times the backlight and the dot mask (MOD).
+- dotmatrix: the frame shrunk to the dot grid by nearest pixels (one pixel a dot, from its middle), drawn back at
+  full size with nearest pixels in the dot colours, times the backlight and the dot mask (MOD), plus the gaps.
 
 Only SDL's own renderer is used (pygame._sdl2.video), never anything Brick-specific, so it works wherever SDL has
 a renderer: GLES2 on the Brick and other handhelds, OpenGL, Metal or Direct3D on a desktop, and SDL's software
@@ -83,7 +83,7 @@ class VfdFinish(Finish):
 
         w, h = size
         self.v = vfd
-        mesh, self.mean = vfd.mesh_for(w, h)
+        mesh, self.mean = vfd.mesh_for(w, h, look.mesh_name)
         self.mesh = from_surface(renderer, mesh, smooth=False)
         self.mesh.blend_mode = MOD
         self.steps = []  # halvings: 1/2, 1/4, 1/8 (near), 1/16, 1/32 (far)
@@ -144,43 +144,47 @@ class DotFinish(Finish):
 
         w, h = size
         self.dm = dm
-        self.half = texture(renderer, (w // 2, h // 2), target=True)
-        self.dots = texture(renderer, (w // dm.PITCH, h // dm.PITCH), target=True, smooth=False)
-        self.glow = texture(renderer, (w // dm.PITCH // 2, h // dm.PITCH // 2), target=True)
-        self.mask = from_surface(renderer, dm.mask_for(w, h), smooth=False)
+        dw, dh = look.grid(size)
+        self.area = (0, 0, dw * look.pitch, dh * look.pitch)
+        # one pixel a dot, taken from the middle of each dot (nearest pixels, as on the CPU)
+        self.dots = texture(renderer, (dw, dh), target=True, smooth=False)
+        self.mask = from_surface(renderer, dm.mask_for(dw * look.pitch, dh * look.pitch, pitch=look.pitch),
+                                 smooth=False)
         self.mask.blend_mode = MOD
-        self.gaps = from_surface(renderer, dm.mask_for(w, h, gap=True), smooth=False)
+        self.gaps = from_surface(renderer, dm.mask_for(dw * look.pitch, dh * look.pitch, gap=True,
+                                                       pitch=look.pitch), smooth=False)
         self.gaps.blend_mode = ADD
-        self.back = from_surface(renderer, dm.backlight(w // dm.PITCH, h // dm.PITCH))
+        self.back = from_surface(renderer, dm.backlight(dw, dh))
         self.back.blend_mode = MOD
+
+    def _key(self):
+        return (self.look.name, self.look.preset, self.look.dimmer, self.look.pitch)
 
     def draw(self, frame) -> None:
         r, look, dm = self.r, self.look, self.dm
-        _halve(r, frame, self.half)
-        _halve(r, self.half, self.dots)
-        _halve(r, self.dots, self.glow)
+        r.target = self.dots
+        frame.blend_mode = NONE
+        frame.draw(srcrect=self.area, dstrect=(0, 0, self.dots.width, self.dots.height))
         r.target = None
-        lit, unlit = dm.mid(look.preset.lit), dm.mid(look.preset.unlit)
-        r.draw_blend_mode = NONE
-        r.draw_color = tuple(unlit) + (255,)
-        r.clear()
-        self.dots.blend_mode = ADD
-        self.dots.color = tuple(max(0, c - u) for c, u in zip(lit, unlit))
-        self.dots.draw()
-        self.dots.color = (255, 255, 255)
-        self.glow.blend_mode = ADD  # after the colour, so the brightest dots go past lit
-        self.glow.color = tuple(round(c * dm.GLOW) for c in lit)
-        self.glow.draw()
-        self.glow.color = (255, 255, 255)
+        lit, off = dm.mid(look.preset.lit), dm.mid(look.preset.gap)
         f = look.bright()
+        r.draw_blend_mode = NONE
+        r.draw_color = tuple(round(c * f) for c in look.preset.gap) + (255,)
+        r.clear()  # the edge past the last whole dot is gap
+        r.draw_color = tuple(off) + (255,)  # off; unlit is drawn a little above it (DotMatrix.unlit_drawn)
+        r.fill_rect(self.area)
+        self.dots.blend_mode = ADD
+        self.dots.color = tuple(max(0, c - o) for c, o in zip(lit, off))
+        self.dots.draw(dstrect=self.area)
+        self.dots.color = (255, 255, 255)
         v = round(255 * f)
         self.back.color = (v, v, v)
-        self.back.draw()
-        self.mask.draw()
+        self.back.draw(dstrect=self.area)
+        self.mask.draw(dstrect=self.area)
         gap = tuple(round(c * f) for c in look.preset.gap)
         if any(gap):
             self.gaps.color = gap
-            self.gaps.draw()
+            self.gaps.draw(dstrect=self.area)
 
 
 FINISHES = {"plain": Finish, "vfd": VfdFinish, "dotmatrix": DotFinish}

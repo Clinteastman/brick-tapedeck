@@ -16,6 +16,7 @@ from __future__ import annotations
 import pygame
 
 from . import areas
+from . import pixelfont
 from . import glass as _glass
 from . import looks as _looks
 from . import ontop as _ontop
@@ -53,6 +54,8 @@ class Painter:
         self.moving = False  # changed="auto": the last frame changed so much it was finished whole, keeping nothing
         self._left_as_drawn = False  # the last frame was skipped by "auto": s holds the frame as drawn, unfinished
         self._live = []  # (picture, where) of each live picture on top in the last "auto" frame
+        self._marks: list = []  # (rect, dark) of each chosen() mark this frame that changes the text inside it
+        self.trace = None  # a list to record text and edges in (tests: no edge near text on a dot grid)
         self._show_next = False
         self.small, self.body, self.big = Letters(SMALL), Letters(BODY), Letters(BIG)
 
@@ -70,23 +73,27 @@ class Painter:
         return self.look.colour(colour)
 
     # ---- text
-    def render(self, text: str, font: Letters, colour) -> pygame.Surface:
-        shown = self.c(colour)
+    def render(self, text: str, font: Letters, colour, shown=None) -> pygame.Surface:
+        shown = self.c(colour) if shown is None else shown
         key = (text, font.scale, getattr(font, "grid", 1), shown)
         surf = self._text.get(key)
         if surf is None:
             if len(self._text) > 2000:
                 self._text.clear()
-            surf = self._text[key] = font.render(text, shown)
+            surf = font.render(text, shown)
+            if isinstance(font, Letters) and pixelfont.plain(text) is not None:  # pixel letters, not a fallback
+                surf = _keyed(surf, shown)
+            self._text[key] = surf
         return surf
 
     def text(self, x: int, y: int, text: str, font: Letters | int | None = None, colour=INK, right: bool = False,
-             centre: bool = False, middle: bool = False) -> int:
-        """Draws text with its top at y (or its middle, with middle=True). Returns its width."""
+             centre: bool = False, middle: bool = False, shown=None) -> int:
+        """Draws text with its top at y (or its middle, with middle=True). Returns its width. shown: the colour as
+        drawn, past the look (look.marked(..., True) for letters fully off on a lit dot-matrix bar)."""
         if not text:
             return 0
         font = self.letters(font)
-        surf = self.render(text, font, colour)
+        surf = self.render(text, font, colour, shown)
         if right:
             x -= surf.get_width()
         elif centre:
@@ -96,8 +103,66 @@ class Painter:
         snap = self.look.snap
         if snap > 1:  # on the dot grid, so each letter pixel lands on dots
             x, y = round(x / snap) * snap, round(y / snap) * snap
+        if self._marks:
+            at = pygame.Rect((x, y), surf.get_size())
+            for i, (rect, dark) in enumerate(self._marks):
+                if rect.colliderect(at):
+                    shown = self.look.marked(self.c(colour), dark)
+                    if shown != self.c(colour):
+                        surf = self.render(text, font, colour, shown)
+                    if dark:  # the bar grows to keep a dot of it round the letters
+                        self._marks[i] = (self._grow_bar(rect, at.inflate(2 * snap, 2 * snap)), dark)
+                    break
+        if self.trace is not None:
+            self.trace.append(("text", pygame.Rect((x, y), surf.get_size()), text))
         self.s.blit(surf, (x, y))
         return surf.get_width()
+
+    # ---- the chosen row, item or key
+    def chosen(self, rect, colour=AMBER, width: int = 2, rest=None, bar: bool = True) -> None:
+        """Marks the chosen row, item or key: in most looks an edge in colour, width px (none with width 0). Draw
+        it before what goes inside.
+
+        The dot-matrix look draws no edge there (on the Brick it covered letters): rect is a fully lit bar with the
+        text inside in dots fully off, grown to keep a dot round each line (mark "inverse", the default; bar=False
+        for big parts with pictures, which are marked "bright"), or its text lights fully and the rest stays a step
+        dimmer (mark "bright"). rest: the edge the parts not chosen
+        get (a key's LINE box), drawn round this one too when the look draws no edge of its own. With bar=False
+        the edge is drawn in colour instead, so a card or item row with nothing to light up still shows it is
+        chosen.
+
+        A mark lasts until p.fill(), p.box() or p.finish(). Clear the frame with p.fill(), not the surface's own
+        fill(): a mark left from the last frame would draw the text under it as on the bar."""
+        rect = pygame.Rect(rect)
+        mark = self.look.mark
+        if mark == "box":
+            if width > 0:
+                self.rect(colour, rect, width)
+            return
+        if mark == "inverse" and bar:
+            rect = self._snapped(rect)
+            self.s.fill(self.look.marked(self.c(INK), False), rect)  # fully lit
+            self._marks.append((rect, True))
+            return
+        if not bar:  # a big part (a card, an item row) is marked by its edge lit in colour, a dot clear of its text
+            self.rect(colour, rect, 2)
+        elif rest is not None:  # a key keeps rest's edge
+            self.rect(rest, rect, 2)
+        self._marks.append((self._snapped(rect), False))
+
+    def _grow_bar(self, bar: pygame.Rect, room: pygame.Rect) -> pygame.Rect:
+        """The inverse bar grown to hold room too (a rectangle still): the new strips filled lit, what is on the bar
+        already left as it is."""
+        grown = bar.union(room)
+        if grown != bar:
+            lit = self.look.marked(self.c(INK), False)
+            for strip in (pygame.Rect(grown.x, grown.y, grown.w, bar.y - grown.y),
+                          pygame.Rect(grown.x, bar.bottom, grown.w, grown.bottom - bar.bottom),
+                          pygame.Rect(grown.x, bar.y, bar.x - grown.x, bar.h),
+                          pygame.Rect(bar.right, bar.y, grown.right - bar.right, bar.h)):
+                if strip.w > 0 and strip.h > 0:
+                    self.s.fill(lit, strip)
+        return grown
 
     def width(self, text: str, font: Letters | int | None = None) -> int:
         font = self.letters(font)
@@ -150,23 +215,119 @@ class Painter:
         return lines
 
     # ---- lines and shapes, through the look
+    # On a dot grid (look.snap > 1) lines, boxes and rings are drawn as whole dots, as a dot-matrix display would:
+    # the look takes one pixel from the middle of each dot, so a thin line between dots would show only in places.
     def fill(self, colour=BG) -> None:
+        self._marks.clear()
         self.s.fill(self.c(colour))
 
     def rect(self, colour, rect, width: int = 0) -> None:
-        pygame.draw.rect(self.s, self.c(colour), pygame.Rect(rect), width)
+        rect = pygame.Rect(rect)
+        if rect.w <= 0 or rect.h <= 0:
+            return  # nothing to draw (a progress bar at 0%), on a dot grid too
+        rect = self._snapped(rect)
+        if self.look.snap > 1 and width > 0:
+            width = self._thick(width) * self.look.snap
+        if self.trace is not None:
+            self.trace.append(("edge", rect, width) if width > 0 else ("fill", rect))
+        pygame.draw.rect(self.s, self.c(colour), rect, width)
+
+    def _snapped(self, rect: pygame.Rect) -> pygame.Rect:
+        """rect on whole dots, on a dot grid (at least one dot each way); as it is otherwise."""
+        n = self.look.snap
+        if n <= 1:
+            return rect
+        x0, y0 = round(rect.x / n) * n, round(rect.y / n) * n
+        x1, y1 = max(x0 + n, round(rect.right / n) * n), max(y0 + n, round(rect.bottom / n) * n)
+        return pygame.Rect(x0, y0, x1 - x0, y1 - y0)
 
     def line(self, colour, a, b, width: int = 2) -> None:
+        if self.trace is not None and (a[0] == b[0] or a[1] == b[1]):  # a rule or a box's side
+            self.trace.append(("edge", pygame.Rect(min(a[0], b[0]), min(a[1], b[1]), abs(b[0] - a[0]) + 1,
+                                                   abs(b[1] - a[1]) + 1), width))
+        if self.look.snap > 1:
+            self._dot_line(self.c(colour), a, b, self._thick(width))
+            return
         pygame.draw.line(self.s, self.c(colour), a, b, width)
 
     def lines(self, colour, points, width: int = 2, closed: bool = False) -> None:
+        if self.look.snap > 1:
+            c, t = self.c(colour), self._thick(width)
+            points = list(points)
+            for a, b in zip(points, points[1:] + (points[:1] if closed else [])):
+                self._dot_line(c, a, b, t)
+            return
         pygame.draw.lines(self.s, self.c(colour), closed, points, width)
 
     def circle(self, colour, centre, radius: int, width: int = 0) -> None:
+        n = self.look.snap
+        if n > 1 and width > 0:
+            self._dot_ring(self.c(colour), centre, radius, self._thick(width))
+            return
         pygame.draw.circle(self.s, self.c(colour), centre, radius, width)
 
     def polygon(self, colour, points, width: int = 0) -> None:
+        if self.look.snap > 1 and width > 0:
+            self.lines(colour, points, width, closed=True)
+            return
         pygame.draw.polygon(self.s, self.c(colour), points, width)
+
+    # ---- on a dot grid
+    def _thick(self, width: int) -> int:
+        """A line width in px as whole dots: at least one."""
+        return max(1, round(width / self.look.snap))
+
+    def _dots(self, shown, cells, thick: int) -> None:
+        """Light whole dots (cells, in dots), each thick dots square from its top left."""
+        n = self.look.snap
+        size = thick * n
+        o = (thick - 1) // 2
+        for cx, cy in cells:
+            self.s.fill(shown, ((cx - o) * n, (cy - o) * n, size, size))
+
+    def _dot_line(self, shown, a, b, thick: int) -> None:
+        """A line of whole dots from the dot under a to the dot under b (Bresenham)."""
+        n = self.look.snap
+        x0, y0, x1, y1 = (int(v // n) for v in (a[0], a[1], b[0], b[1]))
+        o = (thick - 1) // 2
+        if y0 == y1 or x0 == x1:  # straight: one fill
+            x, y = min(x0, x1) - o, min(y0, y1) - o
+            self.s.fill(shown, (x * n, y * n, (abs(x1 - x0) + thick) * n, (abs(y1 - y0) + thick) * n))
+            return
+        dx, dy = abs(x1 - x0), -abs(y1 - y0)
+        sx, sy = (1 if x1 > x0 else -1), (1 if y1 > y0 else -1)
+        err, cells = dx + dy, []
+        while True:
+            cells.append((x0, y0))
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x0 += sx
+            if e2 <= dx:
+                err += dx
+                y0 += sy
+        self._dots(shown, cells, thick)
+
+    def _dot_ring(self, shown, centre, radius: float, thick: int) -> None:
+        """A ring of whole dots round the dot under centre, radius in px (midpoint circle, in dots)."""
+        n = self.look.snap
+        cx, cy = int(centre[0] // n), int(centre[1] // n)
+        cells = set()
+        for k in range(thick):
+            r = max(0, round(radius / n) - k)
+            x, y, err = r, 0, 1 - r
+            while x >= y:
+                for px, py in ((x, y), (y, x), (-y, x), (-x, y), (-x, -y), (-y, -x), (y, -x), (x, -y)):
+                    cells.add((cx + px, cy + py))
+                y += 1
+                if err < 0:
+                    err += 2 * y + 1
+                else:
+                    x -= 1
+                    err += 2 * (y - x) + 1
+        self._dots(shown, cells, 1)
 
     def ghost_polygon(self, points) -> None:
         """An unlit segment in the look's ghost grey (the look dims it with the DIMMER)."""
@@ -177,6 +338,8 @@ class Painter:
 
     def box(self, rect, edge=AMBER) -> None:
         """A black box with a 2 px edge (amber by default)."""
+        covered = self._snapped(pygame.Rect(rect))
+        self._marks = [m for m in self._marks if not m[0].colliderect(covered)]  # a chosen row under it ends here
         self.rect(BG, rect)
         self.rect(edge, rect, 2)
 
@@ -187,6 +350,9 @@ class Painter:
             thing.soft(self.s)
         self.over.clear()
         self.kept.clear()
+        self._marks.clear()
+        if self.trace is not None:
+            self.trace.append(("darken", self.s.get_rect()))
         shade = pygame.Surface(self.s.get_size(), pygame.SRCALPHA)
         shade.fill((0, 0, 0, SHADE_ALPHA))
         self.s.blit(shade, (0, 0))
@@ -316,6 +482,7 @@ class Painter:
         the last one (in bands of 16 rows). Nothing changed: no finish, and finish() returns False (nothing to
         show). The first frame, and the first after a new look, COLOUR or DIMMER, is finished whole. Returns True
         when there is a frame to show."""
+        self._marks.clear()
         if isinstance(changed, str):
             if changed != "auto":
                 raise ValueError("changed is None, a list of rects or \"auto\", not %r" % changed)
@@ -515,6 +682,9 @@ class Painter:
         """Button hints after a rule: the button in white, what it does in DIM. "hold:a" is "HOLD A"; "logo"
         draws the logo mark; an empty button shows the words alone."""
         self.rule(FOOT_RULE)
+        # on a dot grid the gaps are whole dots, wide enough to read as gaps between dot letters
+        n = self.look.snap
+        between = 12 if n == 1 else 3 * n
         parts = []  # (button name or "logo", what, width of the button part, width of the words)
         for button, what in hints:
             key = button.replace("hold:", "")
@@ -524,11 +694,12 @@ class Painter:
             name = BUTTON_NAMES.get(key, key.upper())
             if button.startswith("hold:"):
                 name = "HOLD " + name
-            parts.append((name, what, self.width(name, self.small) + 12 if name else 0, self.width(what, self.small)))
+            parts.append((name, what, self.width(name, self.small) + between if name else 0,
+                          self.width(what, self.small)))
         # all of them with the usual gap if they fit, else a tighter gap, else as many as fit (never one cut off)
-        gap = 26
+        gap = 26 if n == 1 else 6 * n
         if LEFT + sum(b + w for _n, _w, b, w in parts) + gap * (len(parts) - 1) > RIGHT:
-            gap = 16
+            gap = 16 if n == 1 else 4 * n
         x = LEFT
         for name, what, bw, ww in parts:
             if x + bw + ww > RIGHT:
@@ -547,6 +718,17 @@ class Painter:
             self.rect(AMBER, (x, y + height * top // total, 6, max(12, height * shown // total)))
 
 
+def _keyed(surf: pygame.Surface, shown) -> pygame.Surface:
+    """Pixel letters (each pixel fully drawn or not) as a colour-keyed, run-length surface: the same pixels on the
+    screen, blitted several times faster than per-pixel alpha (the Brick paid about 3 ms a frame for big letters)."""
+    key = (255, 0, 255) if tuple(shown[:3]) != (255, 0, 255) else (0, 255, 0)
+    out = pygame.Surface(surf.get_size())
+    out.fill(key)
+    out.blit(surf, (0, 0))
+    out.set_colorkey(key, pygame.RLEACCEL)
+    return out
+
+
 def trail_width(p: Painter, trail) -> int:
     return sum(p.width(w, p.small) for w in trail) + 34 * (len(trail) - 1)
 
@@ -560,7 +742,10 @@ def steps(p: Painter, trail, step: int) -> None:
         now = n == step
         p.text(x, TITLE_Y + 4, word, p.small, AMBER if now else DIM)
         if now:
-            p.rect(AMBER, (x, TITLE_BAR - 2, p.width(word, p.small), 3))
+            y, dot = TITLE_BAR - 2, p.look.snap
+            if dot > 1:  # a dot under the (taller) dot letters, not on their last row
+                y = round((TITLE_Y + 4) / dot) * dot + p.letters(p.small).get_height() + dot
+            p.rect(AMBER, (x, y, p.width(word, p.small), 3))
         if n:
             x -= 34
             p.text(x + 11, TITLE_Y + 4, ">", p.small, LINE)

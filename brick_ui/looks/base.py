@@ -106,6 +106,9 @@ class Look:
     ghost = (22, 22, 22)  # how unlit segments are drawn (only looks with ghosts use it)
     digits = "lines"  # big numbers: "lines" (thin strokes, OP-1 style) or "segments" (7-segment counter)
     snap = 1  # text is placed on a grid this many px wide (a dot-matrix look puts letters on its dots)
+    mark = "box"  # how Painter.chosen() marks the chosen row, item or key: "box" an edge (dot-matrix: see there)
+    MESHES: tuple[str, ...] = ()  # the meshes over the light this look offers (the MESH setting); none here
+    mesh_name = None
     PRESETS = (
         Preset("amber", "Amber", _INK, _AMBER),
         Preset("blue", "Blue", _INK, (90, 170, 255)),
@@ -302,7 +305,7 @@ class Look:
         for r in rects:
             self._raw.blit(s, r, r)
         w, h = s.get_size()
-        if not self._layers_ok or not self.GRID or w % self.GRID or h % self.GRID:
+        if not self._layers_ok or not self.GRID or not self.partial_ok(w, h):
             s.blit(self._raw, (0, 0))  # what is outside the rects was finished: back to as drawn
             return None
         self.redone = rects
@@ -322,7 +325,16 @@ class Look:
         up to date."""
         w, h = size
         return (bool(self.GRID) and self._layers_ok and self._raw is not None and self._raw.get_size() == (w, h)
-                and not w % self.GRID and not h % self.GRID)
+                and self.partial_ok(w, h))
+
+    def marked(self, shown: tuple, dark: bool) -> tuple:
+        """A colour as drawn (shown) for text inside a Painter.chosen() mark: dark=True on a lit bar. Looks that
+        mark with an edge keep it as it is."""
+        return shown
+
+    def partial_ok(self, w: int, h: int) -> bool:
+        """Whether a partial finish can work on a w x h frame: by default only when it is whole GRID cells."""
+        return not (w % self.GRID or h % self.GRID)
 
     def raw(self) -> pygame.Surface | None:
         """The frame as last drawn, kept by a look that rewrites the frame (None for plain, or before the first

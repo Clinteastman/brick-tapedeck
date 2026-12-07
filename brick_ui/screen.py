@@ -149,6 +149,7 @@ class Screen:
             pygame.display.flip()
             self.shown_at = time.monotonic()
             return True
+        p._marks.clear()  # the frame is drawn: its chosen marks end here, as in Painter.finish()
         if auto:
             if changed != "auto":
                 raise ValueError("changed is None, a list of rects or \"auto\", not %r" % changed)

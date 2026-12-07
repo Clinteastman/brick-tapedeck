@@ -1,20 +1,28 @@
-"""The dot-matrix look: an early-2000s car-stereo LCD, in a "deep" blue (Dec 2026).
+"""The dot-matrix look: an early-2000s car-stereo LCD, in a "deep" blue (Dec 2026, coarser dots in 0.5.0).
 
-
-- 256 x 192 dots, one every 4 px: about a real car-stereo dot on the Brick's screen.
-- Deep blue: lit (170, 240, 255), unlit (6, 24, 74), gap (1, 4, 18). Unlit dots are a deeper blue so lit dots pop.
-- Rounded-square dots with dark gaps between them (the gap colour, not a share of the dot's light, so lit dots
-  stand out as dots), a glow added after the dots are coloured (so the brightest dots go past the lit colour and
-  pop), a backlight 1.06 in the middle falling to 0.74 at the corners. All as the agreed mock-up
-  (brick-notes tools/lcd_mockup.py, "deep").
-- White text lights its dots fully; dim text is lifted so it stays readable at every DIMMER step.
+- One dot every 5 px: 204 x 153 dots on the Brick. The Brick's screen is about 400 ppi, so at 4 px with soft
+  edges the dots ran together and the screen read as flat blue. 5 px dots with a hard dark gap read as dots
+  (mock-ups in Dec 2026; 4 and 6 px were tried too; pitch= still takes 4, not 6: the layouts assume letters
+  no taller than 5 px dots).
+- Each dot is a square of 4 px with a 1 px dark gap (DOT_SIZE), its corners half lit. No glow: light stays in its
+  own dot, as on a real LCD.
+- Deep blue: lit (170, 240, 255), unlit (6, 24, 74), gap (1, 4, 18). Unlit dots stay faintly visible.
+- A backlight 1.06 in the middle falling to 0.74 at the corners.
+- Three steps of text: the chosen thing and the accent fully lit, white text 80%, dim text 60% (lifted so it stays
+  readable at every DIMMER step). The chosen row, item or key has no edge round it (on the Brick an edge covered
+  letters): it is a fully lit bar with its letters' dots fully off, a dot of bar round every line (mark "inverse",
+  the default), or with mark="bright" its text lights fully.
+- Off is darker than unlit: an unlit dot shows faintly, an off one is as dark as the gaps. Screens draw unlit
+  (the background) as a low level per channel (unlit_drawn()), so a drawn 0 is off; only the inverse bar's letters
+  use it.
 - The DIMMER dims the backlight, so everything (lit, unlit, gaps) dims by the same step.
 - Only what the real display could do: dots, a few shades. Colour pictures sit on top (Painter.picture).
 
-How it stays fast: screens draw in grey levels (colour() maps each colour to how lit its dots are). finish()
-shrinks the frame to the dot grid, colours the dots (unlit to lit), adds the glow and the backlight there, grows
-it back by nearest pixels, multiplies by a dot mask made once and adds the gaps. Text is placed on the dot grid (snap = 4), so the 4 px
-pixel letters land one letter pixel per dot.
+How it stays cheap: screens draw in grey levels (colour() maps each colour to how lit its dots are), and the
+Painter puts text, lines, boxes and rings on whole dots (snap). finish() takes one pixel from the middle of each
+dot (a nearest-pixel shrink, no averaging), colours the dots (unlit to lit) and the backlight there, grows them
+back by nearest pixels and lays the gaps over them. The dots cover whole dots from the top left; the few pixels
+left at the right and bottom (1024 and 768 are not whole 5s) are gap, like the edge of a real panel.
 """
 
 from __future__ import annotations
@@ -24,11 +32,15 @@ import pygame
 from .. import areas
 from .base import DIMMER_TOP, NEEDS, READABLE, ROLES, Look, Preset, blend_fill, contrast
 
-PITCH = 4  # screen px per dot
-GLOW = 0.175  # the glow of lit dots, in the lit colour, added after the dots are coloured
+PITCH = 5  # screen px per dot
+PITCHES = (4, 5)  # the pitches the look takes; PITCH is the agreed one (6 px letters run into each other)
+DOT_SIZE = {4: 3, 5: 4}  # px of each dot that light, by pitch; the rest is the dark gap
 BACKLIGHT_MID, BACKLIGHT_EDGE = 1.06, 0.16  # backlight = MID - EDGE x (dx^2 + dy^2), dx and dy -1..1
-TEXT_MAX = 1.0  # white text lights fully, as in the mock-up
-DIM_FLOOR = 0.7  # dim text (grey) lit at least this much, so it stays readable
+CORNER = 0.45  # how lit a dot's corner pixels are (dots of 4 px and more), so they look a little round
+TEXT_MAX = 0.8  # white text: a step under fully lit, which is for the chosen thing and the accent
+DIM_FLOOR = 0.6  # dim text (grey) lit at least this much, so it stays readable (3:1 in red at the top DIMMER)
+MARKS = ("inverse", "bright")  # how the chosen row, item or key is marked (Painter.chosen); the first is the default
+# (Chris on the Brick, Dec 2026: inverse)
 LIFT_FROM = 0.4  # greys from this brightness up are text and get the lift; darker ones are rules and marks
 
 
@@ -42,39 +54,36 @@ def dot_level(rgb) -> float:
     level = min(1.0, max(0.0, (top - 0.1) / 0.85)) ** 0.6
     if strong:
         return level
-    level = min(level, TEXT_MAX)
+    level = level * TEXT_MAX
     return max(level, DIM_FLOOR) if top >= LIFT_FROM else level
 
 
-def dot_cover() -> list[list[float]]:
-    """How much of each pixel of one dot is dot (0..1): the mock-up's rounded square, from 1/16 to 14/16 of the
-    dot with corners of radius 3/16, worked out at 4x and averaged."""
-    s = 4
-    n = PITCH * s
-    lo_edge, hi_edge, radius = n / 16, 14 * n / 16, 3 * n / 16
-    lo, hi = lo_edge + radius, hi_edge - radius
-    cover = []
-    for ty in range(PITCH):
-        row = []
-        for tx in range(PITCH):
-            inside = 0
-            for sy in range(s):
-                for sx in range(s):
-                    x, y = tx * s + sx + 0.5, ty * s + sy + 0.5
-                    dx = max(lo - x, 0, x - hi)
-                    dy = max(lo - y, 0, y - hi)
-                    inside += dx * dx + dy * dy <= radius * radius and lo_edge <= x <= hi_edge and \
-                        lo_edge <= y <= hi_edge
-            row.append(inside / (s * s))
-        cover.append(row)
+def grid_size(w: int, h: int, pitch: int = PITCH) -> tuple[int, int]:
+    """How many whole dots across and down fit a w x h screen (204 x 153 at 5 px on the Brick, 256 x 192 at 4)."""
+    return max(1, w // pitch), max(1, h // pitch)
+
+
+def dot_cover(pitch: int = PITCH) -> list[list[float]]:
+    """How much of each pixel of one dot is dot (0 or 1, CORNER at the corners): a square of DOT_SIZE px with a
+    hard gap round it."""
+    size = DOT_SIZE.get(pitch, max(1, pitch - 1))
+    gap = pitch - size
+    o = gap // 2 + gap % 2
+    cover = [[0.0] * pitch for _ in range(pitch)]
+    for y in range(o, o + size):
+        for x in range(o, o + size):
+            cover[y][x] = 1.0
+    if size >= 4:
+        for y, x in ((o, o), (o, o + size - 1), (o + size - 1, o), (o + size - 1, o + size - 1)):
+            cover[y][x] = CORNER
     return cover
 
 
-def dot_tile(gap: bool = False) -> pygame.Surface:
+def dot_tile(gap: bool = False, pitch: int = PITCH) -> pygame.Surface:
     """One dot as a grey tile: how much is dot (to multiply the dot colours by), or with gap=True how much is gap
     (to multiply the gap colour by and add)."""
-    tile = pygame.Surface((PITCH, PITCH))
-    for ty, row in enumerate(dot_cover()):
+    tile = pygame.Surface((pitch, pitch))
+    for ty, row in enumerate(dot_cover(pitch)):
         for tx, c in enumerate(row):
             v = round(255 * (1 - c if gap else c))
             tile.set_at((tx, ty), (v, v, v))
@@ -97,13 +106,14 @@ def backlight(w: int, h: int) -> pygame.Surface:
 _MASKS: dict = {}
 
 
-def mask_for(w: int, h: int, gap: bool = False) -> pygame.Surface:
-    """The dot mask (or with gap=True the gap mask) over a whole screen, made once."""
-    if (w, h, gap) not in _MASKS:
+def mask_for(w: int, h: int, gap: bool = False, pitch: int = PITCH) -> pygame.Surface:
+    """The dot mask (or with gap=True the gap mask) over w x h px of dots, made once."""
+    key = (w, h, gap, pitch)
+    if key not in _MASKS:
         from .vfd import tiled
 
-        _MASKS[(w, h, gap)] = tiled(dot_tile(gap), w, h)
-    return _MASKS[(w, h, gap)]
+        _MASKS[key] = tiled(dot_tile(gap, pitch), w, h)
+    return _MASKS[key]
 
 
 def mid(colour) -> tuple:
@@ -116,7 +126,7 @@ class DotMatrix(Look):
     title = "Dot-matrix"
     digits = "lines"
     snap = PITCH
-    ghost = (0, 0, 0)
+    GRID = PITCH
     PRESETS = (
         Preset("blue", "Blue", (170, 240, 255), (170, 240, 255), unlit=(6, 24, 74), gap=(1, 4, 18)),
         Preset("green", "Green", (190, 255, 150), (190, 255, 150), unlit=(8, 38, 10), gap=(2, 8, 2)),
@@ -124,21 +134,50 @@ class DotMatrix(Look):
         Preset("red", "Red", (255, 120, 100), (255, 120, 100), unlit=(52, 6, 8), gap=(10, 1, 2)),
     )
 
-    def __init__(self, dimmer: int = DIMMER_TOP, colour: str | None = None):
+    mark = MARKS[0]
+
+    def __init__(self, dimmer: int = DIMMER_TOP, colour: str | None = None, pitch: int = PITCH,
+                 mark: str | None = None):
         super().__init__(dimmer, colour)
+        if pitch not in PITCHES:
+            raise ValueError("dot pitch %r: the dot-matrix look takes %s px" % (pitch, ", ".join(map(str, PITCHES))))
+        if mark is not None:
+            if mark not in MARKS:
+                raise ValueError("mark %r: the dot-matrix look marks with %s" % (mark, " or ".join(MARKS)))
+            self.mark = mark
+        self.pitch = self.snap = self.GRID = self.REACH = pitch
         self._size = None
+        self._grid = (0, 0)
         self.mask = None
-        self.gaps = None
         self.back = None
         self._bright = (None, 1.0)
+        self._unlit = (None, (0, 0, 0))
         self._gap = (None, None)
-        # kept between frames for partial finishes: the dot grid as drawn (grey), its glow (half size, in the
-        # glow colour) and the dots in their finished colours
-        self._dots = self._glow = self._lit = None
+        # kept between frames for partial finishes: the dots as drawn (grey) and in their finished colours
+        self._dots = self._lit = None
+
+    def unlit_drawn(self) -> tuple:
+        """How an unlit dot is drawn (per channel, as the finish runs from off to lit): a drawn 0 is off."""
+        key = self.preset
+        if self._unlit[0] != key:
+            lit, unlit, off = mid(self.preset.lit), mid(self.preset.unlit), mid(self.preset.gap)
+            self._unlit = (key, tuple(round(255 * max(0, u - o) / max(1, c - o)) for c, u, o in zip(lit, unlit, off)))
+        return self._unlit[1]
 
     def map_colour(self, rgb: tuple) -> tuple:
-        v = round(255 * dot_level(rgb))
-        return (v, v, v)
+        level = dot_level(rgb)
+        return tuple(round(u + level * (255 - u)) for u in self.unlit_drawn())
+
+    @property
+    def ghost(self) -> tuple:
+        return self.unlit_drawn()  # unlit segments: unlit dots
+
+    def marked(self, shown: tuple, dark: bool) -> tuple:
+        """Text in the chosen thing: dark dots on the lit bar, or lit fully if it is text (white text and up; dim
+        text stays dim)."""
+        if dark:
+            return (0, 0, 0)  # off
+        return (255, 255, 255) if shown[0] >= self.colour((242, 242, 242))[0] else shown
 
     def bright(self) -> float:
         """How bright the backlight is at this DIMMER step: the step, raised if need be so every text role keeps
@@ -154,7 +193,7 @@ class DotMatrix(Look):
         return f
 
     def dot(self, level: float, f: float | None = None) -> tuple:
-        """The colour of a dot lit this much, at this DIMMER step (middle of the backlight; the glow left out)."""
+        """The colour of a dot lit this much, at this DIMMER step (middle of the backlight)."""
         lit, unlit = mid(self.preset.lit), mid(self.preset.unlit)
         f = self.bright() if f is None else f
         return tuple(min(255, round(f * (u + level * (c - u)))) for c, u in zip(lit, unlit))
@@ -167,65 +206,111 @@ class DotMatrix(Look):
 
     def picture(self, img):
         """A PIL picture as part of the display: grey, 6 shades (picture_as_dots does dots properly)."""
+        from PIL import Image
+
         grey = img.convert("L").point(lambda v: round(v / 51) * 51)
-        return grey.convert("RGB")
+        return Image.merge("RGB", [grey.point(lambda v, u=u: round(u + v * (255 - u) / 255)) for u in self.unlit_drawn()])
 
     def surface(self, surf: pygame.Surface) -> pygame.Surface:
-        return pygame.transform.grayscale(surf.convert(24) if surf.get_bitsize() < 24 else surf)
+        out = pygame.transform.grayscale(surf.convert(24) if surf.get_bitsize() < 24 else surf)
+        u = self.unlit_drawn()
+        blend_fill(out, tuple(255 - c for c in u), pygame.BLEND_MULT)  # black is unlit, not off
+        blend_fill(out, u, pygame.BLEND_ADD)
+        return out
+
+    def grid(self, size) -> tuple[int, int]:
+        """Dots across and down for a screen size."""
+        return grid_size(size[0], size[1], self.pitch)
+
+    def area(self) -> pygame.Rect:
+        """The px the dots cover (from the top left); the rest of the screen is gap."""
+        dw, dh = self._grid
+        return pygame.Rect(0, 0, dw * self.pitch, dh * self.pitch)
 
     def prepare(self, size) -> None:
         w, h = size
-        self.mask = mask_for(w, h)
-        self.gaps = mask_for(w, h, gap=True)
-        self.back = backlight(w // PITCH, h // PITCH)
+        dw, dh = self._grid = self.grid(size)
+        p = self.pitch
+        self.mask = mask_for(dw * p, dh * p, pitch=p)
+        self.back = backlight(dw, dh)
+        self._dots = self._lit = None  # made in finish(), in the frame's own pixel format
         self._layers_ok = False
         self._size = (w, h)
 
-    GRID = 2 * PITCH  # a partial finish works on 8 px cells: one glow pixel, 2 x 2 dots
-    REACH = 2 * PITCH  # and redoes the dots 2 dots round them (the glow's reach)
+    REACH = PITCH  # a partial finish writes up to a dot past the cells of its rects (things move onto whole dots)
+
+    def partial_ok(self, w: int, h: int) -> bool:
+        return True  # the dots need not fill the screen: the edge left over is gap
 
     def finish(self, s: pygame.Surface, changed=None) -> None:
-        """The dots coloured, the glow and backlight, grown back by nearest pixels, the mask and the gaps. With
-        changed (see Look.finish), only the dots those rects touch, and the ones their glow reaches, are
+        """The dots taken from the frame (one pixel each, from its middle), coloured, the backlight, grown back by
+        nearest pixels, the gaps laid over. With changed (see Look.finish), only the dots those rects touch are
         redone."""
         w, h = s.get_size()
         if self._size != (w, h):
             self.prepare((w, h))
+        if self._dots is None or self._dots.get_bitsize() != s.get_bitsize() or                 self._dots.get_flags() & pygame.SRCALPHA != s.get_flags() & pygame.SRCALPHA:
+            # the frame's own format, so the dots grown back into it keep its alpha (a GPU frame has one)
+            alpha = s.get_flags() & pygame.SRCALPHA
+            self._dots = pygame.Surface(self._grid, alpha, s)
+            self._lit = pygame.Surface(self._grid, alpha, s)
+            self._lit.fill((0, 0, 0, 255))  # blits onto it keep its alpha: opaque, as the frame grown from it
+            self._layers_ok = False
         rects = self.start(s, changed)
-        dw, dh = w // PITCH, h // PITCH
+        p, o = self.pitch, self.pitch // 2
+        dw, dh = self._grid
+        dots = pygame.Rect(0, 0, dw, dh)
         if rects is None:
-            self._dots = pygame.transform.smoothscale(pygame.transform.scale(s, (w // 2, h // 2)), (dw, dh))
-            self._glow = pygame.transform.smoothscale(self._dots, (dw // 2, dh // 2))
-            blend_fill(self._glow, self._glow_colour(), pygame.BLEND_MULT)
-            self._lit = self._coloured(pygame.Rect(0, 0, dw, dh))
+            self._sample(s, self.area(), dots)
+            self._lit.blit(self._coloured(dots), (0, 0))
             self._layers_ok = True
-            self._show(s, pygame.Rect(0, 0, dw, dh), whole=True)
+            self._show(s, dots)
+            self._edge(s, [s.get_rect()])
             return
-        bounds = s.get_rect()
-        cells = areas.merge((areas.aligned(r, self.GRID, bounds) for r in rects), tight=True)
+        area, bounds = self.area(), s.get_rect()
+        # the Painter puts things on whole dots, up to half a dot from where they were asked for: so the dots half a
+        # dot round each rect are redone too (what was drawn there is on screen as drawn, not yet as dots)
+        rects = [areas.grown(r, o, bounds) for r in rects]
+        cells = areas.merge((areas.aligned(r, p, area) for r in rects), tight=True)
         for a in cells:
-            d = areas.scaled(a, PITCH)
-            half = pygame.transform.scale(self._raw.subsurface(a), (a.w // 2, a.h // 2))
-            pygame.transform.smoothscale(half, d.size, self._dots.subsurface(d))
-            g = areas.scaled(a, self.GRID)
-            pygame.transform.smoothscale(self._dots.subsurface(d), g.size, self._glow.subsurface(g))
-            blend_fill(self._glow, self._glow_colour(), pygame.BLEND_MULT, g)
-        grid = self._dots.get_rect()
-        for d in areas.merge((areas.grown(areas.scaled(a, PITCH), 2, grid) for a in cells), tight=True):
+            if not (a.w and a.h):
+                continue
+            d = areas.scaled(a, p)
+            self._sample(self._raw, a, d)
             self._lit.blit(self._coloured(d), d)
             self._show(s, d)
+        self._edge(s, rects)
 
-    def _glow_colour(self) -> tuple:
-        return tuple(round(c * GLOW) for c in mid(self.preset.lit))
+    def _sample(self, src: pygame.Surface, a: pygame.Rect, d: pygame.Rect) -> None:
+        """The middle pixel of each dot of a (px, on whole dots) into self._dots at d (dots). Nearest scaling takes
+        the first pixel of each dot, so the source is moved half a dot; where that runs past the frame (a last dot
+        column or row that reaches its edge, as at 4 px on the Brick) those dots are taken on their own."""
+        p, o = self.pitch, self.pitch // 2
+        moved, bounds = a.move(o, o), src.get_rect()
+        if bounds.contains(moved):
+            pygame.transform.scale(src.subsurface(moved), d.size, self._dots.subsurface(d))
+            return
+        cw = d.w - (1 if moved.right > bounds.right else 0)
+        ch = d.h - (1 if moved.bottom > bounds.bottom else 0)
+        scale = pygame.transform.scale
+        if cw and ch:
+            scale(src.subsurface(moved.x, moved.y, cw * p, ch * p), (cw, ch), self._dots.subsurface(d.x, d.y, cw, ch))
+        if cw < d.w and ch:  # the last column, a pixel wide
+            scale(src.subsurface(moved.x + cw * p, moved.y, 1, ch * p), (1, ch),
+                  self._dots.subsurface(d.x + cw, d.y, 1, ch))
+        if ch < d.h and cw:  # the last row
+            scale(src.subsurface(moved.x, moved.y + ch * p, cw * p, 1), (cw, 1),
+                  self._dots.subsurface(d.x, d.y + ch, cw, 1))
+        if cw < d.w and ch < d.h:  # the corner
+            self._dots.set_at((d.x + cw, d.y + ch), src.get_at((moved.x + cw * p, moved.y + ch * p)))
 
     def _coloured(self, d: pygame.Rect) -> pygame.Surface:
-        """Dots d (in dots) in their colours: unlit to lit, the glow grown onto them (after the colour, so the
-        brightest dots go past lit), the backlight and the DIMMER."""
-        lit, unlit = mid(self.preset.lit), mid(self.preset.unlit)
+        """Dots d (in dots) in their colours: off to lit (unlit is drawn a little above off), the backlight and the
+        DIMMER."""
+        lit, off = mid(self.preset.lit), mid(self.preset.gap)
         out = self._dots.subsurface(d).copy()
-        blend_fill(out, tuple(max(0, c - u) for c, u in zip(lit, unlit)), pygame.BLEND_MULT)
-        blend_fill(out, unlit, pygame.BLEND_ADD)
-        out.blit(areas.up(self._glow, 2, 0, d), (0, 0), special_flags=pygame.BLEND_ADD)
+        blend_fill(out, tuple(max(0, c - o) for c, o in zip(lit, off)), pygame.BLEND_MULT)
+        blend_fill(out, off, pygame.BLEND_ADD)
         out.blit(self.back, (0, 0), d, special_flags=pygame.BLEND_MULT)
         f = self.bright()
         if f < 1.0:
@@ -233,38 +318,52 @@ class DotMatrix(Look):
             blend_fill(out, (v, v, v), pygame.BLEND_MULT)
         return out
 
-    def _show(self, s: pygame.Surface, d: pygame.Rect, whole: bool = False) -> None:
-        """The finished pixels of dots d: grown by nearest pixels, times the dot mask, plus the gaps. whole: all of
-        s (a size that is not whole dots is still covered to its edge)."""
-        g = pygame.Rect(d.x * PITCH, d.y * PITCH, d.w * PITCH, d.h * PITCH)
-        if whole:
-            g = s.get_rect()
-            pygame.transform.scale(self._lit, g.size, s)
-        else:
-            s.blit(pygame.transform.scale(self._lit.subsurface(d), g.size), g)
-        gap = tuple(round(c * self.bright()) for c in self.preset.gap)
+    def _gap_colour(self) -> tuple:
+        return tuple(round(c * self.bright()) for c in self.preset.gap)
+
+    def _show(self, s: pygame.Surface, d: pygame.Rect) -> None:
+        """The finished pixels of dots d: grown by nearest pixels, then the gaps over them."""
+        p = self.pitch
+        g = pygame.Rect(d.x * p, d.y * p, d.w * p, d.h * p)
+        pygame.transform.scale(self._lit.subsurface(d), g.size, s.subsurface(g))
+        gap = self._gap_colour()
         if any(gap):
             # dots x cover + gap colour x (1 - cover) is an alpha blend of the gap colour, alpha 1 - cover: one
-            # pass over the frame instead of two (on the Brick 10 ms against 7.5 + 6 for multiply and add)
+            # pass instead of a multiply and an add
             s.blit(self._gap_layer(gap), g, g)
         else:
             s.blit(self.mask, g, g, special_flags=pygame.BLEND_MULT)
 
+    def _edge(self, s: pygame.Surface, rects) -> None:
+        """The px past the last whole dot (right and bottom), in the gap colour, where rects touch them."""
+        area, bounds = self.area(), s.get_rect()
+        right = pygame.Rect(area.right, 0, bounds.w - area.right, bounds.h)
+        bottom = pygame.Rect(0, area.bottom, area.right, bounds.h - area.bottom)
+        gap = self._gap_colour()
+        for edge in (right, bottom):
+            if edge.w and edge.h:
+                for r in rects:
+                    part = edge.clip(r)
+                    if part.w and part.h:
+                        s.fill(gap, part)
+
     def _gap_layer(self, gap) -> pygame.Surface:
-        """The gap colour with alpha = how much of each pixel is gap, full size, to blend over the dots; made once
+        """The gap colour with alpha = how much of each pixel is gap, over the dots, to blend over them; made once
         per gap colour (COLOUR and DIMMER)."""
-        if self._gap[0] != (gap, self._size):
-            w, h = self._size
-            tile = pygame.Surface((PITCH, PITCH), pygame.SRCALPHA, 32)
-            for ty, row in enumerate(dot_cover()):
+        area = self.area()
+        key = (gap, area.size, self.pitch)
+        if self._gap[0] != key:
+            p = self.pitch
+            tile = pygame.Surface((p, p), pygame.SRCALPHA, 32)
+            for ty, row in enumerate(dot_cover(p)):
                 for tx, c in enumerate(row):
                     tile.set_at((tx, ty), gap + (round(255 * (1 - c)),))
             # tiled by copying (BLEND_RGBA_MAX onto clear pixels), not blending, so the alpha is kept as it is
-            strip = pygame.Surface((w, PITCH), pygame.SRCALPHA, 32)
-            for x in range(0, w, PITCH):
+            strip = pygame.Surface((area.w, p), pygame.SRCALPHA, 32)
+            for x in range(0, area.w, p):
                 strip.blit(tile, (x, 0), special_flags=pygame.BLEND_RGBA_MAX)
-            layer = pygame.Surface((w, h), pygame.SRCALPHA, 32)
-            for y in range(0, h, PITCH):
+            layer = pygame.Surface(area.size, pygame.SRCALPHA, 32)
+            for y in range(0, area.h, p):
                 layer.blit(strip, (0, y), special_flags=pygame.BLEND_RGBA_MAX)
-            self._gap = ((gap, self._size), layer)
+            self._gap = (key, layer)
         return self._gap[1]
