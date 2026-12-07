@@ -521,6 +521,29 @@ def test_a_kept_look_is_made_again_when_anything_that_goes_into_it_changes(tmp_p
     assert Cassette(ART, 1.0, tmp_path)._kept.load(ART / "shells", SPECS["clear"], "rest", (8, 8), (992, 584)) is None
 
 
+def test_the_kept_looks_take_no_more_than_their_room_on_the_card(tmp_path, monkeypatch):
+    from tapedeck import seethrough
+
+    monkeypatch.setattr(seethrough, "KEEP_MB", 2.5)  # room for about two
+    (tmp_path / "half.tmp").write_bytes(b"x")  # left half written
+    tape = Cassette(ART, 1.0, tmp_path)
+    for name in ("clear", "clear-band"):
+        tape.prepare(name)
+        tape._making[name].join()
+    kept = sorted(p.name for p in tmp_path.iterdir())
+    assert len(kept) == 2 and all(n.startswith("clear-band-") for n in kept)  # the newest kept, the oldest gone
+
+
+def test_the_kept_looks_are_next_to_the_state_not_in_the_code_an_install_replaces(rig):
+    from tapedeck.ui import H, UI, W
+
+    pygame.display.init()
+    ui = UI(rig.app, pygame.display.set_mode((W, H)), ART)
+    assert ui.cassette._kept.folder == rig.app.state.path.parent / "cache"
+    gitignore = (Path(__file__).parent.parent / ".gitignore").read_text().split()
+    assert "cache/" in gitignore
+
+
 @pytest.mark.premake
 def test_the_see_through_shells_are_all_made_and_kept_while_the_tape_sits(tmp_path, monkeypatch):
     from tapedeck import cassette

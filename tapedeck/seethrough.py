@@ -33,6 +33,7 @@ MAPS = ("shift", "thickness", "fresnel", "frost", "sheen")
 HUB = 60  # a pack is wound on the hub: inside this the hole shows the back (the deck), as with the solid shells
 REST, TRAVEL = "rest", "travel"  # the two looks
 SOFT, DIM = 24, (104, 104, 112)  # the deck behind a moving tape: made this much smaller to blur it, and this dark
+KEEP_MB = 40  # the most the kept looks take on the card (each is about 1 MB; two for each see-through shell)
 BAKE = 1  # what goes into a kept look: made one more when that changes, so the looks kept on the card are made again
 
 
@@ -274,11 +275,17 @@ class Kept:
         if self.folder is None:
             return None
         try:
-            data = self._path(spec, kind, self._mark(art, spec, kind, sizes, size)).read_bytes()
+            path = self._path(spec, kind, self._mark(art, spec, kind, sizes, size))
+            data = path.read_bytes()
             w, h = struct.unpack(">HH", data[4:8])
             if data[:4] != self.MAGIC or (w, h) != tuple(size):
                 return None
-            return ready(pygame.image.frombytes(zlib.decompress(data[8:]), (w, h), "RGB"), alpha=False)
+            picture = ready(pygame.image.frombytes(zlib.decompress(data[8:]), (w, h), "RGB"), alpha=False)
+            try:
+                os.utime(path)  # used: kept over ones that are not
+            except OSError:
+                pass
+            return picture
         except (OSError, ValueError, zlib.error, struct.error, pygame.error):
             return None
 
@@ -296,5 +303,20 @@ class Kept:
             tmp = path.with_suffix(".tmp")
             tmp.write_bytes(self.MAGIC + struct.pack(">HH", *size) + zlib.compress(pygame.image.tobytes(picture, "RGB"), 1))
             os.replace(tmp, path)
+            self._trim(path)
         except (OSError, pygame.error):
             pass  # made again next time
+
+    def _trim(self, keep):
+        """No more than KEEP_MB: the looks used longest ago go first (and anything half written)."""
+        files = sorted(self.folder.glob("*.look"), key=lambda f: f.stat().st_mtime)
+        total = sum(f.stat().st_size for f in files)
+        for f in files:
+            if total <= KEEP_MB * 1024 * 1024:
+                break
+            if f != keep:
+                total -= f.stat().st_size
+                f.unlink(missing_ok=True)
+        for f in self.folder.glob("*.tmp"):
+            if f != keep.with_suffix(".tmp"):
+                f.unlink(missing_ok=True)
