@@ -337,6 +337,26 @@ def test_artwork_always_fills_the_label(size):
     assert out.get_at((0, 0))[:3] == out.get_at((887, 383))[:3] == (200, 10, 10)
 
 
+@pytest.mark.parametrize("size", [(1, 1), (5, 1), (1, 5)])
+def test_a_cover_one_pixel_high_or_wide_never_goes_to_smoothscale(monkeypatch, size):
+    """pygame's smoothscale can read past the end of a picture 1 pixel high and crash (it did, now and then, in
+    the 1 x 1 test above): such a cover is made 2 pixels first."""
+    pygame = pytest.importorskip("pygame")
+    from tapedeck import covers
+
+    real = pygame.transform.smoothscale
+
+    def careful(picture, size):
+        assert min(picture.get_size()) > 1
+        return real(picture, size)
+
+    monkeypatch.setattr(pygame.transform, "smoothscale", careful)
+    picture = pygame.Surface(size)
+    picture.fill((200, 10, 10))
+    assert covers.fill(picture, (888, 384)).get_at((0, 0))[:3] == (200, 10, 10)
+    covers.strongest(picture)
+
+
 def test_artwork_stops_at_the_reel_holes(monkeypatch):
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     pygame = pytest.importorskip("pygame")

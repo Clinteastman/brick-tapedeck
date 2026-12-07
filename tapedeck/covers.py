@@ -16,8 +16,15 @@ KEEP = 12
 LIMIT = 4 * 1024 * 1024
 
 
+def _two(picture):
+    """At least 2 x 2: pygame's smoothscale can read past the end of a picture 1 pixel high, and crash."""
+    w, h = picture.get_size()
+    return picture if w > 1 and h > 1 else pygame.transform.scale(picture, (max(w, 2), max(h, 2)))
+
+
 def fill(picture, size):
     """Scale a picture to cover `size` and cut off what hangs over, keeping the middle."""
+    picture = _two(picture)
     w, h = picture.get_size()
     k = max(size[0] / w, size[1] / h)
     big = pygame.transform.smoothscale(picture, (max(size[0], round(w * k)), max(size[1], round(h * k))))
@@ -28,7 +35,7 @@ def fill(picture, size):
 
 def strongest(picture):
     """The picture's main colour, or None for a grey one."""
-    small = pygame.transform.smoothscale(ready(picture), (48, 48))
+    small = pygame.transform.smoothscale(_two(ready(picture)), (48, 48))
     return main_colour([small.get_at((x, y))[:3] for x in range(48) for y in range(48)])
 
 
