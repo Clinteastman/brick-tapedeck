@@ -259,3 +259,51 @@ def test_moving_in_the_picker_redraws(rig, ui):
     assert not ui.draw()
     rig.press("right")
     assert ui.draw()
+
+
+def test_the_options_page_shows_one_big_picture_for_the_chosen_section(rig, ui, monkeypatch):
+    """Master: no grid of small pictures with a lone one and a gap. The list on the left, and beside it one big
+    picture of the section chosen, as FM-1 shows its chosen one."""
+    from brick_ui import parts
+
+    from tapedeck import ui as ui_module
+
+    seen, small = [], []
+    monkeypatch.setattr(ui_module.pictures, "pictogram", lambda p, name, cx, cy, size, *a, **k: seen.append((name, size)))
+    monkeypatch.setattr(parts, "pictogram", lambda p, name, *a, **k: small.append(name) if name else None)
+    rig.press("start", "down")
+    ui._sig = None
+    ui.draw()
+    assert seen == [("cassette", seen[0][1])] and seen[0][1] >= 250 and not small
+
+
+def test_the_picker_names_are_short(rig):
+    names = [name for _, name in rig.app.shell_tiles()]
+    assert names == ["Random", "Original", "Black matte", "Black ribbed", "Navy", "Black strip", "Grey", "Slate", "White", "Red",
+                     "Smoked label", "Smoked band", "Smoked wide", "Tinted oval", "Clear", "Clear band", "Metal 8", "Metal window"]
+    assert all(len(word) <= 8 for name in names for word in name.split())  # dot-matrix fits 8 letters a line
+
+
+@pytest.mark.parametrize("name", ["plain", "vfd"])
+def test_no_picker_name_is_cut_short(rig, ui, name):
+    from brick_ui import parts
+    from brick_ui.style import LEFT, RIGHT
+
+    rig.app.look = looks.make(name)
+    ui.frame(ui.display)
+    p = ui.p
+    room = (RIGHT - LEFT - 16 * (SHELL_COLS - 1)) // SHELL_COLS - 2 * max(8, 2 * p.look.snap)
+    font = p.letters(p.small)
+    for _, label in rig.app.shell_tiles():
+        assert p.fit(label, room, font) == label
+    assert parts.picture_grid  # brick-ui's grid draws them
+
+
+def test_the_picker_says_which_tape_is_in_use(rig, ui):
+    rig.app.state.set("shell", "navy")
+    rig.app.show("shells")
+    titles = []
+    ui.p.title = lambda title, *a, right="", **k: titles.append((title, right))
+    ui._sig = None
+    ui.draw()
+    assert titles == [("Pick a tape", "In use: Navy")]

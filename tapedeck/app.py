@@ -36,6 +36,11 @@ SHELLS = kinds(ART)  # the SHELL option: the shells there are, and Random, a she
 SHELL_CHOICES = {**SHELLS, "random": "Random"}
 STICKERS = {"art": "Artwork", "real": "Real label"}  # the artwork label on every shell, or each shell's real one
 SHELL_COLS = 5  # the tape picker's grid: 18 tapes in rows of 5
+PICKER_NAMES = {  # the picker's short names, where the shell's own name is too long to fit under its picture
+    "black-matte": "Black matte", "black-ribbed": "Black ribbed", "black": "Black strip", "white": "White",
+    "smoked-label": "Smoked label", "smoked-band": "Smoked band", "smoked-wide": "Smoked wide",
+    "smoked-oval": "Tinted oval", "clear-band": "Clear band", "metal-figure8": "Metal 8", "metal-view": "Metal window",
+}
 LIKE = ("Like", None, False)
 TRIAL = 20.0
 QUEUE_ROWS = ("Shuffle", "Repeat", "Keep playing")  # the Music rows the speaker's queue keeps, in Deck.options order
@@ -491,8 +496,9 @@ class App:
         return []
 
     def shell_tiles(self):
-        """The tape picker's tiles, as (key, name): Random first, then every shell."""
-        return [("random", "Random"), *SHELLS.items()]
+        """The tape picker's tiles, as (key, name): Random first, then every shell, by a short name that fits under
+        its picture (no word over 8 letters: a line of dot-matrix)."""
+        return [("random", "Random"), *((key, PICKER_NAMES.get(key, name)) for key, name in SHELLS.items())]
 
     def _sound_row(self):
         if not self.local:

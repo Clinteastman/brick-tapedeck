@@ -728,9 +728,16 @@ class UI:
         """The sections, as FM-1's first screen: names down the left, line pictures beside them, the chosen one's
         name and what it holds under a rule (brick-ui's parts.home)."""
         a = self.app
-        tiles = [parts.Tile(name, picture, AMBER, about, value) for _, name, picture, about, value in a.option_tiles()]
+        shown = a.option_tiles()
+        at = min(a.option_cursor, len(shown) - 1)
+        tiles = [parts.Tile(name, "", AMBER, about, value) for _, name, _, about, value in shown]  # no small pictures
         self.p.title("Options")
-        parts.home(self.p, tiles, a.option_cursor, int(self._clock() * TILE_MOVES) / TILE_MOVES, strip=STRIP_AT)
+        parts.home(self.p, tiles, at, strip=STRIP_AT)
+        # beside the list, one big picture of the chosen section (Master: no grid with a lone picture and a gap)
+        x = LEFT + max(self.p.width(t.label, self.p.big) for t in tiles) + 36 + 30
+        box = pygame.Rect(x, TOP, RIGHT - x, STRIP_AT - 10 - TOP)
+        t = int(self._clock() * TILE_MOVES) / TILE_MOVES
+        pictures.pictogram(self.p, shown[at][2], box.centerx, box.centery, min(box.w, box.h) - 40, AMBER, None, True, t)
         self._mini_bar()
         self.hints([("A", "Open"), ("B", "Back"), ("X", "Speakers"), ("START+SELECT", "Quit")])
 
@@ -765,8 +772,8 @@ class UI:
         a = self.app
         tiles = a.shell_tiles()
         at = min(a.shell_cursor, len(tiles) - 1)
-        self.p.title("Pick a tape", right=tiles[at][1])
-        pics = [parts.Pic(("* " if key == a.shell else "") + name, self.thumb(key)) for key, name in tiles]
+        self.p.title("Pick a tape", right="In use: " + dict(tiles).get(a.shell, ""))
+        pics = [parts.Pic(name, self.thumb(key)) for key, name in tiles]
         first = len(self.p.over)
         parts.picture_grid(self.p, pics, at, SHELL_COLS, SHELL_ROWS, top=TOP + 6)
         page = at // (SHELL_COLS * SHELL_ROWS) * (SHELL_COLS * SHELL_ROWS)
