@@ -1,4 +1,4 @@
-"""The Display screen: brick-ui's LOOK, COLOUR and DIMMER, and Tape Deck's TAPE."""
+"""The Screen and Tape sections: brick-ui's LOOK, COLOUR and DIMMER, and Tape Deck's TAPE."""
 
 from pathlib import Path
 
@@ -7,6 +7,7 @@ import pytest
 from brick_ui import looks
 
 from tapedeck.ui import cut
+from test_sections import open_section, to_row
 
 ART = Path(__file__).parent.parent / "art"
 
@@ -26,34 +27,20 @@ def ui(rig):
     return made
 
 
-def open_display(rig):
-    rig.press("start")
-    rows = [r[0] for r in rig.app.option_rows()]
-    for _ in range(rows.index("Display")):
-        rig.press("down")
-    rig.press("a")
-    assert rig.app.screen == "display"
-
-
-def to_row(rig, name):
-    rows = [r[0] for r in rig.app.display_rows()]
-    while rows[rig.app.display_cursor] != name:
-        rig.press("down")
-
-
 def test_the_look_is_kept_with_the_app_and_not_in_the_home_folder(rig):
     assert Path(rig.app.display.file).parent == Path(rig.folder)
 
 
-def test_the_display_rows_change_the_look_the_tape_and_the_dimmer(rig):
-    open_display(rig)
-    assert [r[0] for r in rig.app.display_rows()] == ["LOOK", "COLOUR", "DIMMER", "TAPE", "SHELL", "STICKER", "Moving tape", "This app only"]
+def test_the_section_rows_change_the_look_the_tape_and_the_dimmer(rig):
+    open_section(rig, "screen")
     to_row(rig, "LOOK")
     rig.press("right")
     assert rig.app.look.name == looks.READY[1]
     to_row(rig, "DIMMER")
     rig.press("left")
     assert rig.app.look.dimmer == looks.DIMMER_TOP - 1
+    rig.press("b", "b")
+    open_section(rig, "tape")
     to_row(rig, "TAPE")
     rig.press("right")
     assert rig.app.tape == "dots"
@@ -280,3 +267,32 @@ def test_ready_needs_no_display_mode():
         assert pixels.ready(pygame.Surface((2, 2), pygame.SRCALPHA, 32)).get_at((0, 0))[3] == 0
     finally:
         pixels.FRAME = None
+
+
+def test_in_dot_matrix_only_the_chosen_row_is_inverse(rig, ui):
+    """The canvas is cleared through the Painter, so a row chosen in an earlier frame is not still marked."""
+    rig.app.look = looks.make("dotmatrix")
+    rig.press("x")
+    for _ in range(3):
+        rig.press("down")
+        ui.frame(ui.display)
+        rig.press("up")
+        ui.frame(ui.display)
+    assert len(ui.p._marks) == 1
+    moved = pygame.image.tobytes(ui.display, "RGB")
+    ui._sig = None
+    ui.frame(ui.display)
+    assert pygame.image.tobytes(ui.display, "RGB") == moved  # the same as drawn afresh
+
+
+@pytest.mark.parametrize("name", ["plain", "dotmatrix"])
+def test_wrapped_lines_fit_in_each_look(rig, ui, name):
+    from brick_ui import pixelfont
+
+    rig.app.look = looks.make(name)
+    ui.frame(ui.display)
+    text = "The page closes when you leave this screen. Use it on your own wifi only, and keep it to yourself."
+    for size, width in ((2, 560), (3, 896)):
+        lines = ui.wrap(text, size, width)
+        assert " ".join(lines) == text
+        assert all(pixelfont.width(line, size, ui.p.look.snap) <= width for line in lines)

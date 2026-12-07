@@ -7,18 +7,20 @@ The shared parts, letters and display looks (plain, VFD, dot-matrix) come from b
 
 import time
 import zlib
+from pathlib import Path
 
 import pygame
 
 from brick_ui import Painter, looks, parts, pictures, pixelfont
 from brick_ui import ontop as _ontop
 from brick_ui.fonts import font as dejavu
-from brick_ui.style import AMBER, BG, DIM, INK, LINE, TAPES
+from brick_ui.style import AMBER, BG, DIM, INK, LINE, TAPES, TOP
 
 from . import client as net
-from . import qr
-from .app import BRICK, DECK, DISPLAY, EXTRAS, OPTIONS, PLAYERS, SEARCH, SETUP, SHELF
-from .cassette import Cassette
+from . import pictograms  # noqa: F401  (adds the Options page's own line pictures to brick-ui's)
+from . import qr, thumbs
+from .app import BRICK, DECK, EXTRAS, OPTIONS, PLAYERS, SEARCH, SECTION, SETUP, SHELF, SHELL_COLS, SHELL_PICKER
+from .cassette import ORIGINAL, Cassette
 from .dottape import AREA as TAPE_AREA
 from .dottape import DotTape, IconTape
 from .covers import Covers
@@ -45,6 +47,10 @@ def colour_for(text):
 
 
 SPEAKER_ROWS = 7  # the most the Speakers screen has room for
+STRIP_AT = 468  # the Options page's rule over the chosen section's name, clear of the mini bar under it
+TILE_MOVES = 8  # times a second the chosen section's picture moves
+THUMB = thumbs.SIZE  # a tape's picture in the picker, baked by tools/make_thumbs.py
+SHELL_ROWS = 4  # the picker: 4 rows of 5, all 18 tapes on one page (3 rows, 2 pages on dot-matrix)
 
 
 def off_screen(first, shown, total):
@@ -105,6 +111,8 @@ class UI:
         self._sig = None
         self._second = None
         self._frame = None
+        self._thumbs = {}
+        self._art = Path(art)
 
     # text
 
@@ -133,9 +141,15 @@ class UI:
             text = self.p.fit(text, width, size)
         return self.p.text(x, y, text, size, colour, right=align == "right", centre=align == "centre", middle=True)
 
-    @staticmethod
-    def wrap(text, size, width):
-        room, lines, line = (width // size + 1) // 6, [], ""
+    def wrap(self, text, size, width):
+        grid = self.p.look.snap
+        if grid > 1:  # dot-matrix letters are wider: as many as fit
+            one = pixelfont.width("x", size, grid)
+            step = pixelfont.width("xx", size, grid) - one
+            room = (width + step - one) // step
+        else:
+            room = (width // size + 1) // 6
+        lines, line = [], ""
         for word in text.split():
             trial = f"{line} {word}".strip()
             if line and len(trial) > room:
@@ -331,7 +345,7 @@ class UI:
         if changed:
             self._sig = sig
             self.kept = []
-            self.screen.fill(self.p.c(BG))
+            self.p.fill(BG)  # also ends last frame's chosen marks
             getattr(self, "_draw_" + self.app.screen)()
             self._draw_over()
         places = []
@@ -435,11 +449,13 @@ class UI:
                 d.volume(), p.get("volume_muted"), bool(d.cue), blink, id(cover) if cover is not None else None, d.loaded, tuple(d.badges()), bool(d.song()), a.likes.liked(d.song()),
             )  # fmt: skip
         if a.screen == OPTIONS:
-            return base + (a.option_cursor, tuple(a.option_rows()), self._mini())
+            return base + (a.option_cursor, tuple(a.option_tiles()), self._mini(), int(now * TILE_MOVES))
         if a.screen == EXTRAS:
             return base + (a.extra_cursor, tuple(a.extras.rows()), self._mini())
-        if a.screen == DISPLAY:
-            return base + (a.display_cursor, tuple(a.display_rows()), self._mini())
+        if a.screen == SECTION:
+            return base + (a.section, a.section_cursor, tuple(a.section_rows()), self._mini())
+        if a.screen == SHELL_PICKER:
+            return base + (a.shell_cursor,)
         if a.screen == SETUP:
             s = a.setup
             return base + (s.code, s.status, s.open_now, s.locked, int(now / 5))
@@ -483,8 +499,9 @@ class UI:
             self._label = None
             self._draw_tape("Tape Deck", "", "", "", None, False, 0.5)
             self.text(LEFT, 620, banner[0], 3, AMBER)
+            step = parts.line_step(self.p, 2, 24)  # dot-matrix letters are taller: a dot between lines
             for i, line in enumerate(self.wrap(banner[1], 2, RIGHT - LEFT)):
-                self.text(LEFT, 652 + i * 24, line, 2, INK)
+                self.text(LEFT, 652 + i * step, line, 2, INK)
             self.hints([("START+SELECT", "Quit")])
             return
         n, p = d.now(), d.player()
@@ -638,12 +655,13 @@ class UI:
     def _row(self, item, y, on):
         colour = AMBER if on else INK
         if on:
+            self.p.chosen((LEFT - 10, y, RIGHT - LEFT + 20, 68 if item.sub else 44), AMBER, 0)
             self.text(LEFT, y + 22, ">", 3, AMBER)
         self.text(LEFT + 34, y + 22, item.name, 3, colour, width=760)
         tag = {"now": "Now", "queued": "", "played": "Played", "play_all": "Play", "shuffle_all": "Play", "radio": "Live", "folder": "Open"}.get(item.kind, item.kind)
         self.text(RIGHT, y + 22, tag, 2, colour if on else DIM, "right")
         if on:
-            self.text(LEFT + 34, y + 50, item.sub, 2, DIM, width=860)
+            self.text(LEFT + 34, y + 22 + parts.line_step(self.p, 2, 28), item.sub, 2, DIM, width=860)
 
     def _mini(self):
         n = self.app.deck.now()
@@ -659,7 +677,7 @@ class UI:
             pictures.reel(self.p, x, 679, 13, 30, colour)
         word = "Cueing on" if cue else {"playing": "Playing on", "paused": "Paused on"}.get(state, "Stopped on")
         self.text(LEFT + 104, 666, title or "Nothing playing", 3, INK, width=820)
-        self.text(LEFT + 104, 693, f"{word} {name}" if name else "No speaker chosen", 2, DIM, width=820)
+        self.text(LEFT + 104, 666 + parts.line_step(self.p, 2, 27), f"{word} {name}" if name else "No speaker chosen", 2, DIM, width=820)
 
     def _draw_search(self):
         s = self.app.search
@@ -716,28 +734,92 @@ class UI:
 
     def _key(self, x, y, w, label, size, on):
         if on:
-            self.p.rect(AMBER, (x, y, w, 78), 3)
+            self.p.chosen((x, y, w, 78), AMBER, 3)
         self.text(x + w // 2, y + 39, label, size, AMBER if on else INK, "centre")
 
     def _draw_options(self):
-        self._rows("Options", self.app.option_rows(), self.app.option_cursor)
-        self.hints([("A", "Change"), ("B", "Back"), ("X", "Speakers"), ("START+SELECT", "Quit")])
+        """The sections, as FM-1's first screen: names down the left, line pictures beside them, the chosen one's
+        name and what it holds under a rule (brick-ui's parts.home)."""
+        a = self.app
+        shown = a.option_tiles()
+        at = min(a.option_cursor, len(shown) - 1)
+        tiles = [parts.Tile(name, "", AMBER, about, value) for _, name, _, about, value in shown]  # no small pictures
+        self.p.title("Options")
+        parts.home(self.p, tiles, at, strip=STRIP_AT)
+        # beside the list, one big picture of the chosen section (Master: no grid with a lone picture and a gap)
+        x = LEFT + max(self.p.width(t.label, self.p.big) for t in tiles) + 36 + 30
+        box = pygame.Rect(x, TOP, RIGHT - x, STRIP_AT - 10 - TOP)
+        t = int(self._clock() * TILE_MOVES) / TILE_MOVES
+        pictures.pictogram(self.p, shown[at][2], box.centerx, box.centery, min(box.w, box.h) - 40, AMBER, None, True, t)
+        self._mini_bar()
+        self.hints([("A", "Open"), ("B", "Back"), ("X", "Speakers"), ("START+SELECT", "Quit")])
 
-    def _draw_display(self):
-        self._rows("Display", self.app.display_rows(), self.app.display_cursor)
-        self.hints([("LEFT/RIGHT", "Change"), ("B", "Back")])
+    def _draw_section(self):
+        a = self.app
+        rows = a.section_rows()
+        name = dict((k, n) for k, n, *_ in a.option_tiles()).get(a.section, "Options")
+        self._rows(name, rows, a.section_cursor)
+        on_shell = rows and rows[min(a.section_cursor, len(rows) - 1)][0] == "SHELL"
+        self.hints([("A", "Pick") if on_shell else ("LEFT/RIGHT", "Change"), ("B", "Back")])
+
+    def thumb(self, key):
+        """A tape's picture for the picker, loaded once (the Original drawn once), or None when it is not there."""
+        if key not in self._thumbs:
+            try:
+                if key == ORIGINAL:
+                    picture = thumbs.picture(Cassette(self._art, SCALE), self.eject.deck, key, self._label_args("", "", None)[0], self.fit)
+                else:
+                    picture = pygame.image.load(str(self._art / "shells" / "thumbs" / f"{key}.png"))
+                picture = picture.convert() if pygame.display.get_surface() else picture
+            except (OSError, pygame.error):
+                picture = None
+            if key == ORIGINAL and self.eject.deck is None:
+                return picture  # the deck's picture is still loading: drawn again with it, through the holes
+            self._thumbs[key] = picture
+        return self._thumbs[key]
+
+    def _draw_shells(self):
+        """The tape picker: brick-ui's picture grid, a picture of each tape, the chosen one edged in amber. The
+        pictures are photos, so they keep their true colours in every look: the grid's own true-colour pictures are
+        taken back and drawn as the QR code is (kept out of the look, dimmed only as a backlight)."""
+        a = self.app
+        tiles = a.shell_tiles()
+        at = min(a.shell_cursor, len(tiles) - 1)
+        self.p.title("Pick a tape", right="In use: " + dict(tiles).get(a.shell, ""))
+        pics = [parts.Pic(name, self.thumb(key)) for key, name in tiles]
+        rows = SHELL_ROWS - 1 if self.p.look.snap > 1 else SHELL_ROWS  # dot-matrix names take two lines: 3 rows a page
+        first = len(self.p.over)
+        parts.picture_grid(self.p, pics, at, SHELL_COLS, rows, top=TOP + 6)
+        page = at // (SHELL_COLS * rows) * (SHELL_COLS * rows)
+        shown = [key for key, _ in tiles[page : page + SHELL_COLS * rows] if self.thumb(key) is not None]
+        for key, made in zip(shown, self.p.over[first:]):
+            place = pygame.Rect(made.at)
+            self.screen.blit(self._sized(key, place.size), place)
+            self.kept.append(place)
+        del self.p.over[first:]
+        self.hints([("D-PAD", "Move"), ("A", "Pick"), ("B", "Back")])
+
+    def _sized(self, key, size):
+        """A tape's picture at this size, made once."""
+        if (key, size) in self._thumbs:
+            return self._thumbs[key, size]
+        made = pygame.transform.smoothscale(self.thumb(key), size)
+        if key != ORIGINAL or self.eject.deck is not None:  # as thumb(): the Original again once the deck is there
+            self._thumbs[key, size] = made
+        return made
 
     def _draw_extras(self):
         x = self.app.extras
         self._rows("Extras", x.rows(), self.app.extra_cursor)
-        for i, line in enumerate(("Each comes straight from its maker, and is checked before it is kept.", "The Brick needs the internet for this.")):
-            self.text(LEFT + 44, 420 + i * 28, line, 2, DIM)
+        lines = [part for line in ("Each comes straight from its maker, and is checked before it is kept.", "The Brick needs the internet for this.") for part in self.wrap(line, 2, RIGHT - LEFT - 44)]
+        for i, line in enumerate(lines):
+            self.text(LEFT + 44, 420 + i * parts.line_step(self.p, 2, 28), line, 2, DIM)
         can = x.can(self.app.extra_cursor)
         self.hints([*([("A", can)] if can else []), ("B", "Back")])
 
     def _rows(self, title, rows, cursor):
         self.p.title(title)
-        parts.settings(self.p, rows, cursor)
+        parts.settings(self.p, rows, cursor, bottom=636)  # clear of the mini bar under them
         self._mini_bar()
 
     def _draw_setup(self):
@@ -751,7 +833,7 @@ class UI:
             self.text(LEFT, 276, "Then type this code:", 3, DIM)
             self.text(LEFT, 336, s.code, 8, AMBER)
             for i, line in enumerate(self.wrap("The page closes when you leave this screen. Use it on your own wifi only.", 2, 560)):
-                self.text(LEFT, 400 + i * 24, line, 2, DIM)
+                self.text(LEFT, 400 + i * parts.line_step(self.p, 2, 24), line, 2, DIM)
             self._qr(url, RIGHT - 290, 106, 290)
         elif s.locked:
             self.text(LEFT, 120, "Too many wrong codes. Press A for a new one.", 3, INK)
@@ -789,6 +871,7 @@ class UI:
             y = 116 + i * 78
             colour = AMBER if on else INK
             if on:
+                self.p.chosen((LEFT - 10, y - 22, 920 - LEFT, 68), AMBER, 0)  # stops short of the dial
                 self.text(LEFT, y, ">", 3, AMBER)
             used = self.text(LEFT + 34, y, p.get("name", ""), 3, colour, width=600)
             if p["player_id"] == d.selected:
@@ -801,7 +884,7 @@ class UI:
                 sub = f"{state}: {title}" if title and state in ("playing", "paused") else "Not playing"
             if p["player_id"] == BRICK:
                 sub = self._local_text() or "Off. Press A to turn it on"
-            self.text(LEFT + 34, y + 28, sub, 2, DIM, width=900 if p["player_id"] == BRICK else 740)
+            self.text(LEFT + 34, y + parts.line_step(self.p, 2, 28), sub, 2, DIM, width=900 if p["player_id"] == BRICK else 740)
             level = p.get("volume_level")
             if level is not None:
                 self.text(900, y + 10, str(level), 3, colour, "right")

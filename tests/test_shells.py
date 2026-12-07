@@ -155,23 +155,15 @@ def test_unknown_options_fall_back(rig):
     assert rig.app.shell == "random" and rig.app.shell_for("Song|Artist|Album") in SHELLS
 
 
-def test_the_display_rows_step_shell_and_sticker(rig):
-    from tapedeck.app import SHELL_CHOICES
-    from test_looks import open_display, to_row
+def test_the_tape_rows_step_the_sticker(rig):
+    from test_sections import open_section, to_row
 
-    open_display(rig)
-    to_row(rig, "SHELL")
-    first = rig.app.shell
-    rig.press("right")
-    names = list(SHELL_CHOICES)
-    assert rig.app.shell == names[(names.index(first) + 1) % len(names)]
-    rig.press("left")
-    assert rig.app.shell == first
+    open_section(rig, "tape")
     to_row(rig, "STICKER")
     assert rig.app.sticker == "art"  # the artwork label by default
     rig.press("a")
     assert rig.app.sticker == "real" and rig.app.state.get("sticker") == "real"
-    assert "LIGHT" not in [r[0] for r in rig.app.display_rows()]  # the dark deck only: Chris
+    assert "LIGHT" not in [r[0] for k in ("music", "tape", "screen") for r in rig.app.section_rows(k)]  # the dark deck only: Chris
 
 
 def test_the_playing_screen_redraws_when_the_shell_changes(rig):

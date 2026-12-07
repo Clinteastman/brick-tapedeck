@@ -51,6 +51,10 @@ def stamp(r: float, colour) -> pygame.Surface:
 
 
 def dot(p: Painter, x: float, y: float, colour=INK, r: float = R) -> None:
+    n = p.look.snap
+    if n > 1:  # on a dot grid: the display's own dot under (x, y)
+        p.s.fill(p.c(colour), (int(x // n) * n, int(y // n) * n, n, n))
+        return
     s = stamp(r, p.c(colour))
     p.s.blit(s, (round(x - s.get_width() / 2), round(y - s.get_height() / 2)))
 

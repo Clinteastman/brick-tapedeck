@@ -17,6 +17,11 @@ glow back to full size with smoothscale (21 ms) and shrinking the frame (10 ms).
 nearest-pixel scaling before the smooth shrink, the glow is grown smoothly only to half size and then by nearest
 pixels, and it is worked out every third frame, or at once after changed() (an app's home screen measured 34 ms
 median before that). Every other frame measured 26 ms for finish() here.
+
+With brick-ui's native core (brick_ui.native) the same finish runs in C in two passes over the frame instead of
+about eight (Brick: 34 ms to 20 ms a whole frame on one core). Its glow is worked out a little differently (every
+pixel within 8 of 255 of the pygame one, about 1 on average) and is the reference; the pygame code below is the
+fallback where there is no library. Partial finishes come out as whole ones on either path.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ import math
 
 import pygame
 
-from .. import areas
+from .. import areas, native
 from .base import DIMMER_TOP, TEXT_FROM, Look, Preset, blend_fill
 
 PHOSPHOR = (110, 255, 225)
@@ -33,9 +38,12 @@ WARM = (255, 120, 50)
 GHOST = (48, 52, 50)  # unlit segments as they end up on screen
 GHOST_DRAWN = (22, 24, 23)  # drawn this dark, as the mesh and glow lift it to about GHOST
 GLASS = (8, 11, 12)
-MESH_PITCH = 3  # px between the mesh's holes on screen
+# the hex mesh over the light, by name (the MESH setting): (px between holes on screen, how much light the wire
+# between the holes lets through). Halves work for the pitch: 4.5 px repeats over two holes.
+MESHES = {"bold": (6, 0.15), "fine": (4.5, 0.15)}
+MESH_TITLES = {"bold": "Bold", "fine": "Fine"}
+MESH = "bold"  # the agreed one (Chris, on the Brick: the one that stands out most)
 MESH_HOLE = 0.44  # hole size, as a share of the pitch
-MESH_WIRE = 0.3  # how much light the wire between the holes lets through
 MESH_ROWS = 30  # the mesh is worked out for this many hex rows, then repeated down the screen
 WIRE_STEP, WIRE_FIRST = 64, 22  # grid wires: every 64 px from y 22
 WIRE_DIM, WIRE_LIGHT = 0.38, 13  # a wire takes 38% of the light and glows a little itself
@@ -66,25 +74,48 @@ def phosphor(level: float, warm: bool, light: float = 1.0, lit=PHOSPHOR, accent=
 _MESH: dict = {}
 
 
-def mesh_for(w: int, h: int) -> tuple[pygame.Surface, float]:
+def mesh_name(mesh: str | None) -> str:
+    """The mesh by name; the agreed one (MESH) for None or an unknown name."""
+    return mesh if isinstance(mesh, str) and mesh in MESHES else MESH
+
+
+def mesh_rows(mesh: str | None = None) -> int:
+    """How many rows the mesh takes to repeat (mesh_tile()'s height): it is the same every MESH_ROWS hex rows."""
+    band = round(MESH_ROWS * MESHES[mesh_name(mesh)][0] * 2 * math.sqrt(3) / 2)
+    return (band + band % 2) // 2
+
+
+def mesh_for(w: int, h: int, mesh: str | None = None) -> tuple[pygame.Surface, float]:
     """The mesh at a screen size, and how much light it lets through on average; made once a run."""
-    if (w, h) not in _MESH:
-        tile = mesh_tile()
+    key = (w, h, mesh_name(mesh))
+    if key not in _MESH:
+        tile = mesh_tile(mesh)
         tw, th = tile.get_size()
         mean = sum(tile.get_at((x, y))[0] for x in range(tw) for y in range(th)) / (tw * th * 255)
-        _MESH[(w, h)] = (tiled(tile, w, h), mean)
-    return _MESH[(w, h)]
+        _MESH[key] = (tiled(tile, w, h), mean)
+    return _MESH[key]
 
 
-def mesh_tile() -> pygame.Surface:
-    """One repeat of the hex mesh as a grey surface to multiply by: MESH_PITCH wide, MESH_ROWS hex rows tall.
-    Worked out at twice the size for soft edges, then averaged down."""
+def mesh_across(mesh: str | None = None) -> int:
+    """How many holes across the mesh takes to repeat in whole px: 1, or 2 for a pitch of a half (4.5 px)."""
+    pitch = MESHES[mesh_name(mesh)][0]
+    k = 1
+    while abs(pitch * 2 * k - round(pitch * 2 * k)) > 1e-9 or round(pitch * 2 * k) % 2:
+        k += 1
+    return k
+
+
+def mesh_tile(mesh: str | None = None) -> pygame.Surface:
+    """One repeat of the hex mesh as a grey surface to multiply by: its pitch x mesh_across() wide, MESH_ROWS hex
+    rows tall. Worked out at twice the size for soft edges, then averaged down."""
+    mesh = mesh_name(mesh)
     s = 2
-    pitch = MESH_PITCH * s
+    pitch_px, wire = MESHES[mesh]
+    pitch = pitch_px * s
     band = round(MESH_ROWS * pitch * math.sqrt(3) / 2)
     band += band % 2  # even, so it halves cleanly
     rowh = band / MESH_ROWS
-    w2 = pitch  # the pattern repeats every pitch across (odd rows shift by half a pitch)
+    w2 = round(pitch * mesh_across(mesh))  # the pattern repeats every pitch across (odd rows shift by half a pitch)
     grey = [[0.0] * w2 for _ in range(band)]
     for y in range(band):
         for x in range(w2):
@@ -99,7 +130,7 @@ def mesh_tile() -> pygame.Surface:
                     dx, dy = abs(x - cx), abs(y - cy)
                     best = min(best, max(dx, dx * 0.5 + dy * 0.866))
             hole = max(0.0, min(1.0, (pitch * MESH_HOLE - best) / 0.9))
-            grey[y][x] = (MESH_WIRE + (1 - MESH_WIRE) * hole) * 255
+            grey[y][x] = (wire + (1 - wire) * hole) * 255
     tile = pygame.Surface((w2 // s, band // s))
     for y in range(band // s):
         for x in range(w2 // s):
@@ -142,13 +173,16 @@ class Vfd(Look):
         Preset("white", "White", (215, 232, 255), (255, 140, 70), glass=(9, 10, 12)),
     )
 
-    def __init__(self, dimmer: int = DIMMER_TOP, colour: str | None = None):
+    MESHES = tuple(MESHES)
+
+    def __init__(self, dimmer: int = DIMMER_TOP, colour: str | None = None, mesh: str | None = None):
         super().__init__(dimmer, colour)
+        self.mesh_name = mesh_name(mesh)  # which hex mesh (MESHES); fixed for the look: a new mesh is a new look
         self._size = None
         self.mesh = None
         self.glass = None
         self.wires = None
-        self.glow = None  # the last glow, half size, grown and added every frame
+        self.glow = None  # the last glow, half size, grown and added every frame (on the C path, a marker)
         self.glow_every = GLOW_EVERY
         # kept between frames for partial finishes: the frame through the mesh, its 1/8 and 1/32 sizes (the far
         # one already dimmed to FAR_GLOW), and the small glow (near + far + glass)
@@ -156,6 +190,8 @@ class Vfd(Look):
         self._big = None  # the glow grown to full size, for whole frames
         self.changes = 0
         self._frame = 0
+        self._c = False  # the last finish ran in C (brick_ui.native)
+        self._cl = {}  # the C path's own layers, in the frame's pixel layout (see _c_layers)
 
     def map_colour(self, rgb: tuple) -> tuple:
         level, warm = light_level(rgb)
@@ -167,7 +203,7 @@ class Vfd(Look):
 
     def through(self, drawn) -> tuple:
         """A drawn colour through the mesh (on average) on the glass; the glow, which only adds, is left out."""
-        mean = mesh_for(1024, 768)[1]
+        mean = mesh_for(1024, 768, self.mesh_name)[1]
         return tuple(min(255, round(c * mean + g)) for c, g in zip(drawn, self.glass_colour()))
 
     def glass_colour(self) -> tuple:
@@ -205,7 +241,7 @@ class Vfd(Look):
     def prepare(self, size) -> None:
         """Make the mesh, glass and wires for a screen size. finish() does it on the first frame if not done."""
         w, h = size
-        self.mesh = mesh_for(w, h)[0]
+        self.mesh = mesh_for(w, h, self.mesh_name)[0]
         self.glass = glass_surface(max(1, w // NEAR_SHRINK), max(1, h // NEAR_SHRINK), self.glass_colour())
         self.wires = [pygame.Rect(0, y, w, 1) for y in range(WIRE_FIRST, h, WIRE_STEP)]
         self.glow = None
@@ -247,11 +283,105 @@ class Vfd(Look):
         w, h = s.get_size()
         if self._size != (w, h):
             self.prepare((w, h))
+        use = self._use_c(s)
+        if use != self._c:  # the layers kept by one path are no use to the other
+            self._c, self.glow, self._layers_ok = use, None, False
         rects = self.start(s, changed)
         if rects is None:
-            self._whole(s)
+            (self._whole_c if use else self._whole)(s)
         else:
-            self._redo(s, rects)
+            (self._redo_c if use else self._redo)(s, rects)
+
+    # ---- the C path (brick_ui.native): the same steps, each in one call over the frame or a rect
+
+    def _use_c(self, s: pygame.Surface) -> bool:
+        w, h = s.get_size()
+        if w % FAR_SHRINK or h % FAR_SHRINK or not native.fits(s) or not native.usable("vfd"):
+            return False
+        return _checked()
+
+    def _c_layers(self, s: pygame.Surface) -> dict:
+        """The C path's kept surfaces, in s's pixel layout: the frame through the mesh (lit), near, far and comb,
+        the glass, and the mesh's first mesh_rows(self.mesh_name) rows (it repeats down the frame)."""
+        w, h = s.get_size()
+        key = (w, h, s.get_masks(), id(self.glass))
+        cl = self._cl
+        if cl.get("key") != key:
+            fresh = cl.get("key", (None,) * 4)[:3] != key[:3]
+            if fresh:
+                rows = mesh_rows(self.mesh_name)
+                strip = pygame.Surface((w, rows), 0, s)
+                strip.blit(self.mesh, (0, 0), (0, 0, w, rows))
+                cl.clear()
+                cl.update(mesh=strip, rows=rows, lit=pygame.Surface((w, h), 0, s),
+                          near=pygame.Surface((w // NEAR_SHRINK, h // NEAR_SHRINK), 0, s),
+                          far=pygame.Surface((w // FAR_SHRINK, h // FAR_SHRINK), 0, s),
+                          comb=pygame.Surface((w // NEAR_SHRINK, h // NEAR_SHRINK), 0, s))
+                self.glow, self._layers_ok = None, False
+            glass = pygame.Surface(self.glass.get_size(), 0, s)
+            glass.blit(self.glass, (0, 0))
+            cl.update(key=key, glass=glass)
+        return cl
+
+    def _whole_c(self, s: pygame.Surface) -> None:
+        w, h = s.get_size()
+        keep = self._partial
+        cl = self._c_layers(s)
+        self._frame += 1
+        glow = keep or self.glow is None or self._frame % self.glow_every == 0
+        a, lit, near, far, comb, glass = (native.addr, cl["lit"], cl["near"], cl["far"], cl["comb"], cl["glass"])
+        s.lock()
+        try:
+            native.lib().vfd_whole(a(s), s.get_pitch(), w, h, a(lit) if keep else None, lit.get_pitch(),
+                                   a(cl["mesh"]), cl["mesh"].get_pitch(), cl["rows"], int(glow),
+                                   a(near), near.get_pitch(), a(far), far.get_pitch(), a(comb), comb.get_pitch(),
+                                   a(glass), glass.get_pitch(), round(255 * NEAR_GLOW), round(255 * FAR_GLOW),
+                                   *self._wire_args(), native.threads())
+        finally:
+            s.unlock()
+        if glow:
+            self.glow = ("c", self._frame)  # the glow is worked out (in comb); changed() sets None
+            self._layers_ok = keep
+
+    def _wire_args(self) -> tuple:
+        return WIRE_FIRST, WIRE_STEP, round(255 * (1 - WIRE_DIM)), self.wire_light()
+
+    def _redo_c(self, s: pygame.Surface, rects) -> None:
+        """As _redo, in C: lit under each rect, near and far for its 32 px cells, comb for those grown by the far
+        glow's reach, and the finished pixels rebuilt in each comb rect grown by the near glow's (8 px)."""
+        lib, a, cl, t = native.lib(), native.addr, self._cl, native.threads()
+        lit, near, far, comb, glass, mesh = cl["lit"], cl["near"], cl["far"], cl["comb"], cl["glass"], cl["mesh"]
+        bounds = s.get_rect()
+        w, h = s.get_size()
+        sp, lp, np_, fp, cp = s.get_pitch(), lit.get_pitch(), near.get_pitch(), far.get_pitch(), comb.get_pitch()
+        s.lock()
+        try:
+            cells = []
+            for r in rects:
+                lib.vfd_lit(a(lit), lp, a(s), sp, None, 0, a(mesh), mesh.get_pitch(), cl["rows"], r.x, r.y, r.w, r.h,
+                            t)
+                cells.append(areas.aligned(r, FAR_SHRINK, bounds))
+            cells = areas.merge(cells, tight=True)
+            for c in cells:
+                n, f = areas.scaled(c, NEAR_SHRINK), areas.scaled(c, FAR_SHRINK)
+                lib.vfd_near(a(lit), lp, a(near), np_, n.x, n.y, n.w, n.h)
+                lib.vfd_far(a(near), np_, a(far), fp, f.x, f.y, f.w, f.h, round(255 * FAR_GLOW))
+            small = near.get_rect()
+            k = FAR_SHRINK // NEAR_SHRINK
+            combs = areas.merge((areas.grown(areas.scaled(c, NEAR_SHRINK), k, small) for c in cells), tight=True)
+            for c in combs:
+                lib.vfd_comb(a(near), np_, a(far), fp, w // FAR_SHRINK, h // FAR_SHRINK, a(glass), glass.get_pitch(),
+                             a(comb), cp, c.x, c.y, c.w, c.h, round(255 * NEAR_GLOW))
+            outs = areas.merge((areas.grown(pygame.Rect(c.x * NEAR_SHRINK, c.y * NEAR_SHRINK, c.w * NEAR_SHRINK,
+                                                        c.h * NEAR_SHRINK), NEAR_SHRINK, bounds) for c in combs),
+                               tight=True)
+            for g in outs:
+                lib.vfd_out(a(s), sp, a(lit), lp, a(comb), cp, w // NEAR_SHRINK, h // NEAR_SHRINK, g.x, g.y, g.w, g.h,
+                            *self._wire_args(), t)
+        finally:
+            s.unlock()
+
+    # ---- the pygame path (no native core)
 
     def _whole(self, s: pygame.Surface) -> None:
         w, h = s.get_size()
@@ -341,6 +471,42 @@ class Vfd(Look):
             if rect.h:
                 blend_fill(s, (keep, keep, keep), pygame.BLEND_MULT, rect)
                 blend_fill(s, (self.wire_light(),) * 3, pygame.BLEND_ADD, rect)
+
+
+def _checked() -> bool:
+    """The C finish checked once against the pygame one on a small seeded frame: used only if every pixel is within
+    CHECK_MAX of it and the mean within CHECK_MEAN (the C glow rounds a little differently)."""
+    return native.checked("vfd", _self_check)
+
+
+CHECK_MAX, CHECK_MEAN = 8, 1.5  # how far the C finish may be from the pygame one (tests use the same bound)
+
+
+def _self_check() -> bool:
+    import random
+
+    rng = random.Random(5)
+    frame = pygame.Surface((96, 64), 0, 32)
+    frame.fill((0, 0, 0))
+    for _ in range(14):
+        frame.fill(tuple(rng.randrange(256) for _ in range(3)),
+                   (rng.randrange(96), rng.randrange(64), rng.randrange(2, 30), rng.randrange(2, 20)))
+    for mesh in MESHES:  # every mesh: each has its own strip height
+        py, c = frame.copy(), frame.copy()
+        look = Vfd(mesh=mesh)
+        look.prepare(frame.get_size())
+        look._whole(py)
+        try:
+            look.glow = None
+            look._whole_c(c)
+        except Exception as e:  # a library that cannot run: pure Python
+            native.failed("vfd", repr(e))
+            return False
+        top, mean = native.difference(py, c)
+        if top > CHECK_MAX or mean > CHECK_MEAN:
+            native.failed("vfd", "%s mesh: max %d, mean %.2f" % (mesh, top, mean))
+            return False
+    return True
 
 
 def grow(onto: pygame.Surface, small: pygame.Surface, n: int) -> None:

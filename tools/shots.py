@@ -137,8 +137,19 @@ def main(out):
     s.press("b", "b", "b")
     s.app.show("deck")
     s.app.leds = Lights()
-    s.press("start", "a", "down", "a")
-    s.shot("11b-options")
+    s.press("start")
+    s.shot("11a-options")
+    s.press("a", "a", "down", "a")
+    s.shot("11b-music")
+    s.press("b", "down", "a")
+    s.shot("11g-tape")
+    s.press("down", "a")
+    s.shot("11h-pick-a-tape")
+    s.press("right", "right", "down")
+    s.shot("11i-pick-a-tape-moved")
+    s.press("b", "b", "down", "a")
+    s.shot("11j-screen")
+    s.press("b")
     s.app.extras = Extras(s.temp.name, machine=lambda: "aarch64")
     s.shot("11e-options-all")
     s.app.show("extras")
@@ -183,7 +194,7 @@ def main(out):
 
 
 def every_look(out):
-    """The playing screen in each LOOK with each TAPE, and the Display screen."""
+    """The playing screen in each LOOK with each TAPE, and the Options page, a section and the tape picker."""
     out.mkdir(exist_ok=True)
     pygame.display.init()
     pygame.font.init()
@@ -193,14 +204,22 @@ def every_look(out):
         s.server._play_media({"queue_id": "den", "media": "library://album/album1"})
     s.run(4)
     for name in looks.READY:
-        s.app.look = looks.make(name)
+        s.app.display.set("look", name)  # as the LOOK row does, so the Screen section shows it (and MESH for VFD)
+        s.app.look = s.app.display.apply(s.app.look)
         for tape in TAPES:
             s.app.state.set("tape", tape)
             s.shot(f"looks/{name}-{tape}", 0.6)
-    s.app.look = looks.make("plain")
+        s.app.show("options")
+        s.shot(f"looks/{name}-options", 0.3)
+        s.app.section = "screen"
+        s.app.show("section")
+        s.shot(f"looks/{name}-screen-section", 0.3)
+        s.app.show("shells")
+        s.shot(f"looks/{name}-pick-a-tape", 0.3)
+        s.app.show("deck")
+    s.app.display.set("look", "plain")
+    s.app.look = s.app.display.apply(s.app.look)
     s.app.state.set("tape", "real")
-    s.app.show("display")
-    s.shot("looks/display-screen")
     s.close()
 
 
@@ -221,8 +240,11 @@ def every_shell(out):
             s.app.state.set("sticker", "real")
             s.shot(f"shells/{n:02d}-{shell}-real-label", 0.6)
             s.app.state.set("sticker", "art")
-    s.app.show("display")
-    s.shot("shells/display-screen")
+    s.app.section = "tape"
+    s.app.show("section")
+    s.shot("shells/tape-section")
+    s.app.show("shells")
+    s.shot("shells/pick-a-tape")
     s.close()
 
 

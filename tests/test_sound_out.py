@@ -200,13 +200,14 @@ class Local:
 
 
 def sound_row(app):
-    return next(r for r in app.option_rows() if r[0] == "Sound out")
+    return next(r for r in app.section_rows("music") if r[0] == "Sound out")
 
 
 def to_sound_row(rig):
-    rig.press("start")
-    rows = rig.app.option_rows()
-    rig.app.option_cursor = [r[0] for r in rows].index("Sound out")
+    from test_sections import open_section, to_row
+
+    open_section(rig, "music")
+    to_row(rig, "Sound out")
 
 
 def test_the_sound_row_goes_round_the_outputs_and_is_remembered(rig):
@@ -236,7 +237,7 @@ def test_a_chosen_dongle_that_is_unplugged_still_shows_and_says_so(rig):
 
 def test_no_brick_player_no_sound_row(rig):
     rig.app.local = None
-    assert "Sound out" not in [r[0] for r in rig.app.option_rows()]
+    assert "Sound out" not in [r[0] for r in rig.app.section_rows("music")]
 
 
 def test_the_choice_is_given_to_the_player_when_the_app_starts(rig, tmp_path):

@@ -8,6 +8,8 @@ from tapedeck import sounds as sounds_module
 from tapedeck.app import DECK, SHELF, SOUND_LOOK
 from tapedeck.sounds import NAMES, Sounds
 
+from test_sections import open_section, to_row
+
 ROOT = Path(__file__).resolve().parent.parent
 SOUNDS = ROOT / "art" / "sounds"
 TRACK, RADIO = "library://track/track3", "library://radio/radio0"
@@ -310,11 +312,10 @@ def test_radio_does_not_whirr(heard):
 
 def test_key_sounds_can_be_turned_off_in_options(heard):
     rig, mixer = heard
-    rig.app.show("options")
-    rows = [row[0] for row in rig.app.option_rows()]
-    rig.app.option_cursor = rows.index("Key sounds")
+    open_section(rig, "music")
+    to_row(rig, "Key sounds")
     rig.press("a")
-    assert dict((r[0], r[1]) for r in rig.app.option_rows())["Key sounds"] == "Off"
+    assert dict((r[0], r[1]) for r in rig.app.section_rows("music"))["Key sounds"] == "Off"
     rig.app.show(DECK)
     rig.play("den", TRACK)
     rig.press("a", "right")
@@ -354,7 +355,7 @@ def test_key_sounds_use_the_usual_output_when_no_sound_out_is_chosen(heard):
 
 
 def test_no_key_sounds_row_without_sounds(rig):
-    assert "Key sounds" not in [row[0] for row in rig.app.option_rows()]
+    assert "Key sounds" not in [row[0] for name in ("music", "tape", "screen") for row in rig.app.section_rows(name)]
 
 
 def test_with_the_bricks_player_off_it_looks_for_the_sound_out_now_and_then(heard):

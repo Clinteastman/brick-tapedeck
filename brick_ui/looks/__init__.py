@@ -29,15 +29,16 @@ class NotReady(ValueError):
     """A look that has a slot but is not built yet."""
 
 
-def make(name: str = "plain", dimmer: int = DIMMER_TOP, colour: str | None = None) -> Look:
-    """A look by name, at a DIMMER step and COLOUR preset (the agreed one if colour is None or unknown). An
-    unknown name is a ValueError; a slot not built yet is NotReady."""
+def make(name: str = "plain", dimmer: int = DIMMER_TOP, colour: str | None = None, mesh: str | None = None) -> Look:
+    """A look by name, at a DIMMER step and COLOUR preset (the agreed one if colour is None or unknown), and for a
+    look with a mesh (VFD) the MESH by name (the agreed one if None or unknown; other looks ignore it). An unknown
+    name is a ValueError; a slot not built yet is NotReady."""
     if name not in LOOKS:
         raise ValueError("no look called %r (looks: %s)" % (name, ", ".join(LOOKS)))
     cls = LOOKS[name]
     if cls is None:
         raise NotReady("the %r look is not built yet" % name)
-    return cls(dimmer, colour)
+    return cls(dimmer, colour, mesh) if cls.MESHES else cls(dimmer, colour)
 
 
 def next_look(name: str) -> str:

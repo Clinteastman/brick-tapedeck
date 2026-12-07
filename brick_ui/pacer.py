@@ -19,6 +19,8 @@
   present() says where the vsync is (it waited for it), the next frame starts at once and its present() is held
   until just after the vsync before its slot (screen.hold_until), so a quick frame never shows early and a slow
   one (up to the whole step) still makes its slot. Otherwise a timer at exactly that step paces the frames.
+- When moving frames start more than 1.5 slots after the last one (late), three in a row, the native core
+  (brick_ui.native) uses a second thread for the next frames; on time, it goes back to one.
 - wake() also tells the look (look.changed()), so a look that keeps work between frames (the VFD's glow) redoes
   it on the very next frame instead of up to two frames late.
 """
@@ -30,7 +32,7 @@ import time
 
 import pygame
 
-from . import style
+from . import native, style
 from .style import FPS_REST
 
 
@@ -124,6 +126,8 @@ class Pacer:
             self._hold(moving)
             if moving:
                 period = self.interval()
+                if self._started is not None:  # the last moving frame took more than its slot: the native core
+                    native.late(now - self._started > 1.5 * period)  # may use a second thread for a while
                 base = now if self._budget is None else max(self._budget, now - 0.0015)  # 1.5 ms credit at most
                 self._budget = base + 0.99 * period
                 self._started = now

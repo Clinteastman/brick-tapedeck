@@ -1,11 +1,11 @@
 """A 5 by 7 pixel alphabet, in capitals. Each number is one row, top to bottom. From the tape deck (pixelfont.py),
 shared by every Brick app through brick-ui.
 
-On a dot grid (the dot-matrix look, grid = 4 px a dot) a letter pixel must cover whole dots, or dots come out half
+On a dot grid (the dot-matrix look, grid = 5 px a dot) a letter pixel must cover whole dots, or dots come out half
 lit and the letters turn to mush. So on a grid:
-- sizes at least the grid keep their size, with each letter pixel stretched or shrunk to whole dots;
-- smaller sizes (2 and 3 on the 4 px grid) use a 3 by 5 alphabet (DOT_GLYPHS), one dot a pixel: 16 px a letter
-  and 20 px tall (size 3 is 18 and 21, so it shrinks a little; size 2 is 12 and 14, so it grows).
+- sizes 2 and 3 (small and body) use a 3 by 5 alphabet (DOT_GLYPHS), one dot a pixel: 4 dots a letter, 5 tall;
+- sizes 4 and up use the 5 by 7 alphabet with each letter pixel max(1, round(size / grid)) dots square: one dot at
+  size 4 on a 4 or 5 px grid (6 dots a letter, 7 tall), two at size 8 on a 4 or 5 px grid.
 """
 
 import unicodedata
@@ -64,45 +64,44 @@ def plain(text):
     return text if all(c in GLYPHS for c in text) else None
 
 
-def _on(n, scale, grid):
-    """Where letter pixel n starts, in px, on a grid (whole grid steps)."""
-    return round(n * scale / grid) * grid
+SMALL_BELOW = 4  # on a grid, sizes below this use the 3 by 5 alphabet
+
+
+def dots_a_pixel(scale, grid):
+    """On a grid, how many dots square each pixel of the 5 by 7 alphabet is (sizes from SMALL_BELOW up)."""
+    return max(1, round(scale / grid))
 
 
 def width(text, scale, grid=1):
-    if grid > 1 and scale < grid:
+    if grid > 1 and scale < SMALL_BELOW:
         return max(0, len(text) * 4 - 1) * grid
     if grid > 1:
-        return _on(max(0, len(text) * 6 - 1), scale, grid)
+        return max(0, len(text) * 6 - 1) * dots_a_pixel(scale, grid) * grid
     return max(0, len(text) * 6 - 1) * scale
 
 
 def height(scale, grid=1):
-    if grid > 1 and scale < grid:
+    if grid > 1 and scale < SMALL_BELOW:
         return 5 * grid
     if grid > 1:
-        return _on(7, scale, grid)
+        return 7 * dots_a_pixel(scale, grid) * grid
     return 7 * scale
 
 
 def render(text, scale, colour, grid=1):
     """Draw text already passed through plain(), on a grid of `grid` px (1: none)."""
     out = pygame.Surface((max(1, width(text, scale, grid)), height(scale, grid)), pygame.SRCALPHA)
-    if grid > 1 and scale < grid:
+    if grid > 1 and scale < SMALL_BELOW:
         for i, ch in enumerate(text):
             for y, row in enumerate(DOT_GLYPHS[ch]):
                 for x in range(3):
                     if row >> (2 - x) & 1:
                         out.fill(colour, ((i * 4 + x) * grid, y * grid, grid, grid))
         return out
+    px = dots_a_pixel(scale, grid) * grid if grid > 1 else scale
     for i, ch in enumerate(text):
         for y, row in enumerate(GLYPHS[ch]):
             for x in range(5):
                 if row >> (4 - x) & 1:
-                    n = i * 6 + x
-                    if grid > 1:
-                        x0, y0 = _on(n, scale, grid), _on(y, scale, grid)
-                        out.fill(colour, (x0, y0, _on(n + 1, scale, grid) - x0, _on(y + 1, scale, grid) - y0))
-                    else:
-                        out.fill(colour, (n * scale, y * scale, scale, scale))
+                    out.fill(colour, ((i * 6 + x) * px, y * px, px, px))
     return out

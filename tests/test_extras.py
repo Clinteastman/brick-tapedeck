@@ -138,9 +138,9 @@ def test_the_real_list():
 
 
 def test_the_screen(rig, tmp_path):
-    assert "Extras" not in [r[0] for r in rig.app.option_rows()]
+    assert "extras" not in [t[0] for t in rig.app.option_tiles()]
     rig.app.extras = make(tmp_path / "other", machine="x86_64")
-    assert "Extras" not in [r[0] for r in rig.app.option_rows()]
+    assert "extras" not in [t[0] for t in rig.app.option_tiles()]
     rig.app.extras = make(tmp_path / "x")
 
     class Local:
