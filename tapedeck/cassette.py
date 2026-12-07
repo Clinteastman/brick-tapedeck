@@ -213,6 +213,11 @@ class Cassette:
         made = self._benders.get(name) or self._stills.get(name)
         if made:
             return made
+        if name not in self._unbent and self._is_kept(spec):  # not loaded ahead, but on the card: bent at once, and
+            try:  # quicker than making them unbent (on a Brick about 90 ms against 155)
+                return self._stills_of(spec)[0]
+            except Exception:  # unbent for now, and made again in the background, where an error shows
+                pass
         if name not in self._unbent:
             if len(self._unbent) > 1:
                 self._unbent.clear()
@@ -368,14 +373,22 @@ class Cassette:
             spec = self._specs.get(name)
             if not spec or not spec.get("glass") or name in tried or name in self._stills or name in self._making:
                 continue
-            try:
-                if all(self._kept._path(spec, kind, self._kept._mark(art, spec, kind, sizes, self.size)).exists() for kind in (REST, TRAVEL)):
-                    continue
-            except OSError:  # a picture it is made of is missing: made when it is wanted, where an error shows
+            kept = self._is_kept(spec, art, sizes)
+            if kept is None:  # a picture it is made of is missing: made when it is wanted, where an error shows
                 tried.add(name)
-                continue
-            return spec
+            elif not kept:
+                return spec
         return None
+
+    def _is_kept(self, spec, art=None, sizes=None):
+        """Whether a see-through shell's looks are both kept on the card (None: a picture they are made of is missing)."""
+        if self._kept.folder is None:
+            return False
+        art, sizes = art or self._folder / "shells", sizes or self._sizes(0.0)
+        try:
+            return all(self._kept._path(spec, kind, self._kept._mark(art, spec, kind, sizes, self.size)).exists() for kind in (REST, TRAVEL))
+        except OSError:
+            return None
 
     def finish(self, progress):
         """Bend a see-through shell's looks now, all of them, with the packs at progress (for pictures made on the PC)."""

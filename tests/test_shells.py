@@ -416,6 +416,18 @@ def test_a_see_through_shell_is_made_in_the_background_before_it_goes_on(tape):
     assert not tape._making
 
 
+def test_a_tape_nobody_loaded_ahead_takes_its_kept_looks_from_the_card_not_unbent_ones(tape, tmp_path):
+    """Master: a new album, or the shell changed at the skip: nothing was loaded ahead. Its looks kept on the card
+    are bent already and load quicker than unbent ones are made (on a Brick about 90 ms against 155)."""
+    Cassette(ART, 1.0, tmp_path)._stills_of(SPECS["smoked-band"], 0.0, hold=False)
+    fresh = Cassette(ART, 1.0, tmp_path)
+    fresh.use("smoked-band")
+    assert isinstance(fresh.inside, Still) and fresh.inside.settled and fresh.travel.settled and not fresh._unbent
+    assert (fresh.inside, fresh.travel) == fresh._stills["smoked-band"]
+    fresh.use("clear")  # not on the card: unbent for now
+    assert set(fresh._unbent) == {"clear"} and not fresh.inside.settled
+
+
 def test_only_this_tapes_and_the_next_tapes_looks_are_held(tape):
     """Master: memory climbed on a Brick over 20 skips. Each shell's looks hold MBs: only this tape's and the next's
     are held (one made for a song that went is let go; on the card it is kept, so it loads at once if it comes back),
@@ -528,10 +540,12 @@ def test_a_see_through_shells_looks_are_kept_on_the_card_and_load_at_once(tmp_pa
     real = glass.Bake.work
     monkeypatch.setattr(glass.Bake, "work", lambda self, ms=3.0: bends.append(ms) or real(self, ms))
     again = Cassette(ART, 1.0, tmp_path)
-    again.use("clear-band")  # not ready yet: unbent for now
+    again.use("clear-band")  # on the card: its pictures at once, bent
+    assert isinstance(again.inside, Still) and again.inside.settled and again.travel.settled
+    assert [pygame.image.tobytes(i.view, "RGB") for i in (again.inside, again.travel)] == made
     again.prepare("clear-band")
     again._making["clear-band"].join()
-    assert again.ripen() and again.inside.settled and again.travel.settled
+    assert not again.ripen() and (again.inside, again.travel) == again._benders["clear-band"]  # nothing to see change
     assert [pygame.image.tobytes(i.view, "RGB") for i in (again.inside, again.travel)] == made
     assert not bends  # loaded, not bent again
     again.move(pygame.Surface((1024, 768)), (16, 10), 0.0)  # the glass goes on, and there is nothing to bend
