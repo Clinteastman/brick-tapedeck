@@ -450,6 +450,7 @@ def test_a_see_through_tape_fades_into_its_travel_look_goes_out_and_in_in_it_the
     rest = ui.screen.copy()
     new_song(rig, ui)
     assert ui.eject.kind == OUT and ui._old and ui._fading == TURN  # fading into its travel look, not moving yet
+    assert ui._later and ui.cassette._ahead_key is None  # the new tape loads once the old has faded, not as it fades
     tape = lambda: pygame.image.tobytes(ui.screen.subsurface(pygame.Rect(TAPE_AT, ui.cassette.size)), "RGB")  # noqa: E731
     seen = [pygame.image.tobytes(rest.subsurface(pygame.Rect(TAPE_AT, ui.cassette.size)), "RGB")]
     start, steps, real = ui._faded, [], ui.eject.step
@@ -466,6 +467,8 @@ def test_a_see_through_tape_fades_into_its_travel_look_goes_out_and_in_in_it_the
     ui.now[0] = start + TURN + 0.01
     ui.draw()
     assert ui.eject.kind == OUT and not ui._old  # now it comes out
+    ui.draw()
+    assert not ui._later and ui.cassette._ahead_key  # loading from the next frame, as it slides out
     ui.now[0] += (POP + WAIT + SLIDE) / FAST + 0.01
     ui.draw()
     assert ui.eject.kind == IN and ui.cassette.travel.settled  # in, in its travel look, bent
@@ -571,6 +574,43 @@ def test_the_see_through_shells_are_all_made_and_kept_while_the_tape_sits(tmp_pa
     for name in SEE:
         assert [len(list(tmp_path.glob(f"{name}-{kind}-*.look"))) for kind in ("rest", "travel")] == [1, 1], name
     assert not tape._stills and not tape._benders  # only kept, not held
+
+
+@pytest.mark.premake
+def test_making_shells_not_wanted_yet_stops_while_a_tape_moves(tmp_path, monkeypatch):
+    """A skip while they are being made: the slide has the Brick to itself."""
+    import threading
+    import time
+
+    from brick_ui import glass
+
+    from tapedeck import cassette
+
+    monkeypatch.setattr(cassette, "IDLE_REST", 0.0)
+    monkeypatch.setattr(cassette, "MAKE_MS", 0.2)
+    goes, moving = [], threading.Event()
+    real = glass.Bake.work
+
+    def work(self, ms=3.0):
+        goes.append(moving.is_set())
+        if len(goes) == 5:
+            tape.idle = False  # a skip: the tape starts to move
+            moving.set()
+        return real(self, ms)
+
+    monkeypatch.setattr(glass.Bake, "work", work)
+    tape = Cassette(ART, 1.0, tmp_path)
+    tape.use("white")
+    tape.idle = True
+    tape._premake()
+    moving.wait(60)
+    time.sleep(0.3)
+    stopped = len(goes)
+    time.sleep(0.3)
+    assert len(goes) == stopped and goes.count(True) <= 1  # at most the go it was in
+    tape.idle = True
+    tape._premaking.join(120)
+    assert len(goes) > stopped
 
 
 @pytest.mark.premake

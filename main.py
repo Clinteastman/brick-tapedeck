@@ -19,6 +19,7 @@ from brick_ui.settings import Settings  # noqa: E402
 from tapedeck.app import App  # noqa: E402
 from tapedeck.client import Client  # noqa: E402
 from tapedeck.config import Config, State  # noqa: E402
+from tapedeck import heap  # noqa: E402
 from tapedeck.extras import Extras  # noqa: E402
 from tapedeck.inputs import Inputs  # noqa: E402
 from tapedeck.leds import Leds  # noqa: E402
@@ -40,6 +41,7 @@ def main():
     parser.add_argument("--look", help="with --fake, start in this look (plain, vfd, dotmatrix), for speed checks")
     parser.add_argument("--tape", help="with --fake, draw the tape this way (real, dots, icon)")
     opts = parser.parse_args()
+    heap.tame()  # before the threads start
 
     config, fake, temp = Config(HERE), None, None
     token, folder = config.token(), HERE

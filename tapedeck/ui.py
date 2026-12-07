@@ -33,9 +33,10 @@ SCALE = 1.0  # the art's own size, which fills the screen's width
 HOME = 0.17  # seconds into insert.wav of its click, the tape pressed home
 TAPE_AT = (16, 10)
 COVER_WAIT = 0.1  # seconds the empty deck may wait for a new song's cover; later, it goes on once the tape is home
+LOAD_WAIT = 0.1  # and for the new tape's pictures, loaded as the old one went out (bent, not plain, as it goes in)
 AHEAD = 10.0  # seconds before a song ends that the next tape's pictures start to load, in the background
-LAND = 0.2  # seconds a see-through tape takes to fade from its travel look into its look at rest, once home
-TURN = 0.2  # and from its look at rest into its travel look, before it comes out
+LAND = 0.3  # seconds a see-through tape takes to fade from its travel look into its look at rest, once home
+TURN = 0.3  # and from its look at rest into its travel look, before it comes out
 LEFT, RIGHT = 40, 984
 RULER = 612
 LOGO = "logo"
@@ -109,6 +110,7 @@ class UI:
         self._swap = False  # the tape going out is to come straight back in with the new song
         self._waited = None  # when the deck, empty, began to wait for the new song's cover
         self._faded, self._fading, self._area = 0.0, FADE, None
+        self._later = None  # the new song's tape, loaded once the old one has faded into its travel look
         self._label = None
         self._last_cover = None  # (song, picture) last drawn
         app.colour_of = self._colour_of
@@ -321,8 +323,12 @@ class UI:
         self._frame = now
         now = self._moving_tape(now)  # later, if the new tape had to be made first
         a = self.app
-        if a.tape == "real" and not self.eject.kind and not self._swap:  # a see-through shell's bent inside is made
-            # in the background once the tape is home (made as it moved, it cost the slide its frames on a Brick)
+        if self._later and not self._old:
+            self._ahead(*self._later)
+            self._later = None
+        if a.tape == "real" and not self.eject.kind and not self._swap and not self._old:  # a see-through shell's
+            # bent inside is made in the background once the tape is home and has faded into it (made as it moved,
+            # or as it faded, it cost those their frames on a Brick)
             n = a.deck.now()
             self.cassette.prepare(a.shell_for("|".join(str(x or "") for x in (n.title or "Nothing playing", n.artist, n.album))), self._progress(n))
             if a.screen == DECK and self.cassette.ripen():  # made: it fades into its bent look
@@ -351,8 +357,8 @@ class UI:
         if self._swap and not self.eject.kind:  # out with the old song, and straight in with the new
             if self.app.screen != DECK:
                 self._swap = False
-            elif self._cover_coming(now):
-                return []  # its cover is still coming: the deck stays empty a moment longer
+            elif self._cover_coming(now) or self._loading(now):
+                return []  # its cover or its pictures are still coming: the deck stays empty a moment longer
             else:
                 self._swap, self._waited = False, None
                 tape = self._new_tape()  # slow on a Brick, so made before the clock starts, or the slide would skip
@@ -445,12 +451,15 @@ class UI:
             self._pressed = a.presses
             self._swap, self._waited = True, None
             n = a.deck.now()
-            self._ahead(n.title or "Nothing playing", n.artist, n.album, n.year)  # if not loaded already: as it goes out
+            coming = n.title or "Nothing playing", n.artist, n.album, n.year
             self._cover(n)  # asked for now, so it may be here by the time the tape is out
             tape = self.cassette.front, self.cassette.whole(self._progress(a.deck.now()))  # made before the clock starts
             now = self._clock()
             turn = TURN if self.cassette.inside else 0.0
-            if turn:
+            if not turn:
+                self._ahead(*coming)  # if not loaded already: as it goes out
+            else:  # loaded once it has faded, as loading costs a fade its frames on a Brick
+                self._later = coming
                 self._fade(now, turn, self._tape_rect())  # a see-through tape fades into its travel look, then comes out
             self._move_tape(OUT, now, now + turn, tape)  # with the old label: the new one is drawn once the tape is out
         return now
@@ -467,6 +476,14 @@ class UI:
         n = d.now()
         self._put_on(n.title or "Nothing playing", n.artist, n.album, n.year, self._cover(n), bool(self.app.likes.liked(d.song())))
         return self.cassette.front, self.cassette.whole(self._progress(n))
+
+    def _loading(self, now):
+        """True while the new tape's pictures are still loading, for LOAD_WAIT at most."""
+        if not self.cassette.loading:
+            return False
+        if self._waited is None:
+            self._waited = now
+        return now - self._waited < LOAD_WAIT
 
     def _cover_coming(self, now):
         """True while the new song's cover is still on its way, for COVER_WAIT at most."""

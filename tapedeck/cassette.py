@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pygame
 
+from . import heap
 from .eject import AT as DECK_AT
 from .pixels import ready
 from .seethrough import REST, TRAVEL, Inside, Kept, Still, cut_out, make_glass, soft_deck
@@ -251,6 +252,8 @@ class Cassette:
                 inside.packs(sizes, roll)
                 while inside.bake.work(MAKE_MS):
                     time.sleep(rest)
+                    while not hold and not self.idle:  # a shell not wanted yet waits while a tape moves or fades
+                        time.sleep(0.05)
             pictures = [looks[0].view.copy(), cut_out(looks[1])]
             for kind, picture in zip((REST, TRAVEL), pictures):
                 self._kept.save(art, spec, kind, sizes, picture)
@@ -309,6 +312,7 @@ class Cassette:
                 looks = looks or self._bender(spec, stills)
                 if shell == self.shell:
                     self._benders = {shell: looks}
+                heap.trim()  # what the change freed (the old tape's looks, the pictures loaded for this one)
             except Exception:  # made again in the foreground, where an error shows
                 pass
 
@@ -334,6 +338,7 @@ class Cassette:
                     while not self.idle:
                         time.sleep(0.25)
                     self._stills_of(spec, IDLE_REST, hold=False)
+                    heap.trim()
                 except Exception:  # made when it is wanted, where an error shows
                     pass
 
@@ -368,6 +373,11 @@ class Cassette:
             inside.packs(self._sizes(progress), self._roll)
             inside.bake.finish()
         self._spun, self._shown = {}, [None, None, None]
+
+    @property
+    def loading(self):
+        """The next tape's pictures are being loaded in the background."""
+        return self._ahead is not None and self._ahead.is_alive()
 
     @property
     def making(self):

@@ -153,6 +153,9 @@ class Eject:
             self._push(screen, pressed)
             return
         w, h = SIZE
+        if not tipped and not lifted:  # as it sits: flat, so whole (not in 146 strips, which cost a Brick 40 ms)
+            screen.blit(self._tape, ((W - w) // 2, round(place(h, 0.0)[0])))
+            return
         for v in range(0, h, BAND):
             up = h - v + lifted
             top, size = place(up, tipped)
