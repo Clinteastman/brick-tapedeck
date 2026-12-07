@@ -32,7 +32,8 @@ W, H = 1024, 768
 SCALE = 1.0  # the art's own size, which fills the screen's width
 HOME = 0.17  # seconds into insert.wav of its click, the tape pressed home
 TAPE_AT = (16, 10)
-COVER_WAIT = 1.0  # seconds the empty deck waits for a new song's cover, so the tape goes in with its art
+COVER_WAIT = 0.1  # seconds the empty deck may wait for a new song's cover; later, it goes on once the tape is home
+AHEAD = 10.0  # seconds before a song ends that the next tape's pictures start to load, in the background
 LAND = 0.15  # seconds a see-through tape takes to fade into its bent look: once home, or once it is made
 LEFT, RIGHT = 40, 984
 RULER = 612
@@ -325,6 +326,9 @@ class UI:
             self.cassette.prepare(a.shell_for("|".join(str(x or "") for x in (n.title or "Nothing playing", n.artist, n.album))), self._progress(n))
             if a.screen == DECK and self.cassette.ripen():  # made: it fades into its bent look
                 self._fade(now, LAND)
+            coming = a.deck.coming() if n.duration and n.duration - n.elapsed < AHEAD else None
+            if coming:
+                self._ahead(*coming)
         if self.eject.kind or a.screen != DECK or a.tape != "real" or a.deck.confirm or a.menu:
             self.cassette.bend(3)  # a see-through shell's inside, bent while it is not on view
         a.bending = self.cassette.bending
@@ -427,10 +431,19 @@ class UI:
         if a.screen == DECK and not self.eject.kind and not self._old and self._moves() and song != self._song and None not in (song, self._song):
             self._pressed = a.presses
             self._swap, self._waited = True, None
+            n = a.deck.now()
+            self._ahead(n.title or "Nothing playing", n.artist, n.album, n.year)  # if not loaded already: as it goes out
+            self._cover(n)  # asked for now, so it may be here by the time the tape is out
             tape = self.cassette.front, self.cassette.whole(self._progress(a.deck.now()))  # made before the clock starts
             now = self._clock()
             self._move_tape(OUT, now, now, tape)  # with the old label: the new one is drawn once the tape is out
         return now
+
+    def _ahead(self, title, artist, album, year):
+        """This song's tape is coming: its pictures are loaded in the background."""
+        a = self.app
+        if a.tape == "real":
+            self.cassette.ahead(a.shell_for("|".join(str(x or "") for x in (title, artist, album))), a.sticker, album or title, year)
 
     def _new_tape(self):
         """The new song's shell and label put on, and its whole picture made, ready to move."""
@@ -440,7 +453,7 @@ class UI:
         return self.cassette.front, self.cassette.whole(self._progress(n))
 
     def _cover_coming(self, now):
-        """True while the new song's cover is still on its way, for a second at most."""
+        """True while the new song's cover is still on its way, for COVER_WAIT at most."""
         n = self.app.deck.now()
         self._cover(n)  # asks for it
         if not self.covers.loading(n.image_url):

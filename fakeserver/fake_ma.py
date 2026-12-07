@@ -547,6 +547,7 @@ class FakeMA:
                 "media_item": track,
                 "streamdetails": {"provider": f"{self._provider(track)}--abc123"},
             },
+            next_item=self._item(pid, index + 1),
         )
         p.update(
             active_source=pid,
@@ -567,6 +568,13 @@ class FakeMA:
             threading.Timer(wait, self._late_start, (pid, uid)).start()
         else:
             self._set(pid, "playing", elapsed=0)
+
+    def _item(self, pid, index):
+        """The queue item at index, as Music Assistant's next_item has it, or None past the end."""
+        if index >= len(self.lists[pid]):
+            return None
+        track = self.lists[pid][index]
+        return {"queue_id": pid, "queue_item_id": f"{pid}-{track['item_id']}-next", "name": track["name"], "media_item": track}
 
     def _late_start(self, pid, uid):
         with self._lock:

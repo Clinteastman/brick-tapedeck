@@ -471,3 +471,51 @@ def test_on_brick_speed_the_packs_keep_up_with_the_song(tape, monkeypatch):
         tape.move(tape.screen, (16, 10), f / frames)
         worst = max(worst, *(abs(a - b) for a, b in zip(tape.inside.sizes, tape._sizes(f / frames))))
     assert worst <= 16  # a step or two behind at most (at 3 ms a frame, 24 px and growing)
+
+
+def test_the_next_tape_is_loaded_ahead_so_putting_it_on_reads_nothing(tape, monkeypatch):
+    """On a Brick, loading the shell, its pack and its label's wear was most of the ~0.5 s the deck stood empty."""
+    tape.use("white")
+    tape.ahead("smoked-band", "art", "Album", 1990)
+    tape._ahead.join()
+    tape.ahead("smoked-band", "art", "Album", 1990)  # once
+    assert not tape._ahead.is_alive()
+
+    def nothing(*a, **k):
+        raise AssertionError("read from the card as it went on")
+
+    monkeypatch.setattr(pygame.image, "load", nothing)
+    assert tape.use("smoked-band")
+    tape.set_label((tape.font,) * 3, "One", "Artist, Album", (200, 40, 40), None, lambda f, t, w: t, "Album", 1990)
+    assert tape.inside is not None and tape.inside.glass is None  # unbent, until its bent one is made at rest
+
+
+def test_the_queue_says_which_song_is_coming(rig):
+    rig.play("den", "library://album/album0")
+    rig.until(lambda: rig.app.deck.coming())
+    title, artist, album, year = rig.app.deck.coming()
+    assert title and title != rig.app.deck.now().title
+
+
+def test_the_next_tape_starts_loading_ten_seconds_before_the_song_ends(rig, monkeypatch):
+    from tapedeck.deck import NowPlaying
+    from tapedeck.ui import AHEAD, H, UI, W
+
+    pygame.display.init()
+    pygame.font.init()
+    rig.play("den", "library://album/album0")
+    rig.app.state.set("shell", "random")
+    ui = UI(rig.app, pygame.display.set_mode((W, H)), ART)
+    rig.until(lambda: ui.eject.ready and rig.app.deck.coming())
+    asked = []
+    monkeypatch.setattr(ui.cassette, "ahead", lambda *a: asked.append(a))
+    playing = rig.app.deck.now()
+    left = [AHEAD + 5]
+    monkeypatch.setattr(rig.app.deck, "now", lambda: NowPlaying(title=playing.title, artist=playing.artist, album=playing.album,
+                                                                 duration=200.0, elapsed=200.0 - left[0], state="playing"))
+    ui.draw()
+    assert asked == []
+    left[0] = AHEAD - 1
+    ui.draw()
+    title, artist, album, year = rig.app.deck.coming()
+    assert asked and asked[-1] == (rig.app.shell_for(f"{title}|{artist}|{album}"), rig.app.sticker, album or title, year)

@@ -83,6 +83,8 @@ class Cassette:
         self._insides = {}  # shell name: a see-through shell's inside, kept for a shell or two
         self._making = {}  # shell name: (the thread making its inside, [the inside when made])
         self._unbent = {}  # shell name: a see-through shell's inside, unbent, used until its bent one is made
+        self._packs = {}  # tape name: its pack picture
+        self._ahead, self._ahead_key = None, None  # the thread loading the next tape's pictures, and for what
         self._bodies = {}  # the last see-through shell's shape
         self.inside = None
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
@@ -119,7 +121,7 @@ class Cassette:
             hole, window = HOLE, WINDOW
         else:
             self._shell = self._front_of(spec)
-            self._roll_art = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['tape']}.png")))
+            self._roll_art = self._pack_art(spec)
             hole, window = PHOTO_HOLE, None if spec.get("glass") else self._info["windows"].get(spec["window"])
         self.windows = [self._rect(cx - hole, cy - hole, hole * 2, hole * 2) for cx, cy in REELS]
         self._liner = None
@@ -128,7 +130,7 @@ class Cassette:
             self._liner = self._liner_for(spec) if spec else None
         self.inside = self._inside_for(spec) if spec and spec.get("glass") else None
         self.front = self._shell
-        self._spun, self._rolls, self._labels = {}, {}, {}
+        self._spun, self._rolls = {}, {}  # not the labels' wear: the same on any shell, and maybe loaded ahead
         self._shown = [None, None, None]
         return True
 
@@ -139,10 +141,42 @@ class Cassette:
             self._spun = {}
             self._shown = [None, None, None]
 
+    def ahead(self, shell, sticker, look_key, year):
+        """A tape in this shell, with this label, is coming next: load what it needs (the shell, its pack, its
+        label's wear, an unbent inside) in the background now, so that putting it on is quick. On a Brick that is
+        most of the ~0.5 s the deck stood empty between the old tape and the new. One at a time."""
+        key = (shell, sticker, look_key, year)
+        if key == self._ahead_key or (self._ahead is not None and self._ahead.is_alive()):
+            return
+        self._ahead_key = key
+        spec = self._specs.get(shell)
+        look = look_for(look_key, stage_for(year, time.localtime().tm_year))
+
+        def load():
+            try:
+                if spec:
+                    self._front_of(spec)
+                    self._pack_art(spec)
+                    name = spec["name"]
+                    if spec.get("glass") and name not in self._insides and name not in self._unbent:
+                        self._unbent[name] = self._make_inside(spec, bent=False)
+                if not (spec and spec["label"] == "strip" and sticker == "real"):
+                    self._layers(look)
+            except Exception:  # loaded again when it goes on, where an error shows
+                pass
+
+        self._ahead = threading.Thread(target=load, name=f"ahead {shell}", daemon=True)
+        self._ahead.start()
+
+    def _pack_art(self, spec):
+        if spec["tape"] not in self._packs:
+            self._packs[spec["tape"]] = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['tape']}.png")))
+        return self._packs[spec["tape"]]
+
     def _front_of(self, spec):
         """A baked shell's front: its colour, with its alpha laid in from the mask."""
         if spec["name"] not in self._fronts:
-            if len(self._fronts) > 2:
+            if len(self._fronts) > 3:  # this tape's and the next's, and the one before
                 self._fronts.clear()
             folder = self._folder / "shells"
             front = ready(pygame.image.load(str(folder / f"{spec['file']}.jpg")))
@@ -260,7 +294,7 @@ class Cassette:
     def _layers(self, look):
         """The shape, wear and shadow pictures for one label, loaded when first needed."""
         if look not in self._labels:
-            if len(self._labels) > 2:
+            if len(self._labels) > 3:  # this tape's and the next's
                 self._labels.clear()
             stage, n, flip = look
             out = []

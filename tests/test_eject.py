@@ -490,3 +490,11 @@ def test_the_old_tape_is_made_ready_before_it_starts_to_come_out(rig, ui, monkey
     monkeypatch.setattr(ui.cassette, "whole", whole)
     new_song(rig, ui)
     assert ui.eject.kind == OUT and ui.eject._began == ui.now[0]
+
+
+def test_the_new_tape_starts_loading_as_the_old_one_goes_out(rig, ui, monkeypatch):
+    asked = []
+    monkeypatch.setattr(ui.cassette, "ahead", lambda *a: asked.append(a))
+    new_song(rig, ui)
+    n = rig.app.deck.now()
+    assert ui.eject.kind == OUT and asked[-1][2:] == (n.album or n.title, n.year)
