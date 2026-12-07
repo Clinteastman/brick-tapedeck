@@ -324,16 +324,20 @@ class UI:
         now = self._moving_tape(now)  # later, if the new tape had to be made first
         a = self.app
         if self._later and not self._old:
-            self._ahead(*self._later)
+            self._ahead(*self._later, urgent=True)
             self._later = None
         if a.tape == "real" and not self.eject.kind and not self._swap and not self._old:  # a see-through shell's
             # bent inside is made in the background once the tape is home and has faded into it (made as it moved,
             # or as it faded, it cost those their frames on a Brick)
             n = a.deck.now()
+            song = "|".join(str(x or "") for x in (n.title or "Nothing playing", n.artist, n.album))
+            shell = a.shell_for(song)  # first: this song's own shell, not the one picked ahead for the next
             coming = a.deck.coming()  # the next song's tape, loaded first, as soon as this one is home, so that a skip
             if coming:  # has it ready (loaded as the old tape went out, it cost the slide its frames on a Brick); and
                 self._ahead(*coming)  # again if the queue changes
-            self.cassette.prepare(a.shell_for("|".join(str(x or "") for x in (n.title or "Nothing playing", n.artist, n.album))), self._progress(n))
+            elif a.shell == "random":  # the queue does not say (an album's end): the shell the next song gets, ahead
+                self.cassette.ahead(a.next_shell(song), a.sticker, None, None)
+            self.cassette.prepare(shell, self._progress(n))
             if a.screen == DECK and self.cassette.ripen():  # made: it fades into its bent look
                 self._fade(now, LAND, self._tape_rect())
         self.cassette.idle = a.screen == DECK and not (self.eject.kind or self._swap or self._old)
@@ -458,18 +462,19 @@ class UI:
             now = self._clock()
             turn = TURN if self.cassette.inside else 0.0
             if not turn:
-                self._ahead(*coming)  # if not loaded already: as it goes out
+                self._ahead(*coming, urgent=True)  # if not loaded already: as it goes out
             else:  # loaded once it has faded, as loading costs a fade its frames on a Brick
                 self._later = coming
                 self._fade(now, turn, self._tape_rect())  # a see-through tape fades into its travel look, then comes out
             self._move_tape(OUT, now, now + turn, tape)  # with the old label: the new one is drawn once the tape is out
         return now
 
-    def _ahead(self, title, artist, album, year):
-        """This song's tape is coming: its pictures are loaded in the background."""
+    def _ahead(self, title, artist, album, year, urgent=False):
+        """This song's tape is coming: its pictures are loaded in the background (urgent: the song has changed, so
+        if they were not loaded ahead they load as the old tape goes out, not after: Master, option A)."""
         a = self.app
         if a.tape == "real":
-            self.cassette.ahead(a.shell_for("|".join(str(x or "") for x in (title, artist, album))), a.sticker, album or title, year)
+            self.cassette.ahead(a.shell_for("|".join(str(x or "") for x in (title, artist, album))), a.sticker, album or title, year, urgent)
 
     def _new_tape(self):
         """The new song's shell and label put on, and its whole picture made, ready to move."""

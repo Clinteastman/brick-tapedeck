@@ -156,6 +156,24 @@ def test_random_gives_each_song_its_own_shell_and_always_the_same_one(rig):
     assert {rig.app.shell_for(s) for s in songs} == {"white"}
 
 
+def test_random_picks_the_shell_of_a_song_nobody_saw_coming_ahead(rig):
+    """Master: at an album's end the queue does not say what comes next. Random picks the shell that song will get
+    ahead of time, so its tape loads ahead all the same; the songs the queue names keep their own shell."""
+    import zlib
+
+    from tapedeck.app import SHELLS
+
+    rig.app.state.set("shell", "random")
+    last = rig.app.shell_for("Last|Artist|Album")
+    spare = rig.app.next_shell("Last|Artist|Album")
+    assert rig.app.next_shell("Last|Artist|Album") == spare and rig.app.shell_for("Last|Artist|Album") == last
+    assert rig.app.shell_for("First|Other|New album") == spare == rig.app.shell_for("First|Other|New album")
+    names = list(SHELLS)
+    assert rig.app.shell_for("Second|Other|New album") == names[zlib.crc32(b"Second|Other|New album") % len(names)]
+    rig.app.state.set("shell", "white")
+    assert rig.app.next_shell("Second|Other|New album") == "white"
+
+
 def test_unknown_options_fall_back(rig):
     from tapedeck.app import SHELLS
 
@@ -419,7 +437,9 @@ def test_a_see_through_shell_is_made_in_the_background_before_it_goes_on(tape):
 def test_a_tape_nobody_loaded_ahead_takes_its_kept_looks_from_the_card_not_unbent_ones(tape, tmp_path):
     """Master: a new album, or the shell changed at the skip: nothing was loaded ahead. Its looks kept on the card
     are bent already and load quicker than unbent ones are made (on a Brick about 90 ms against 155)."""
-    Cassette(ART, 1.0, tmp_path)._stills_of(SPECS["smoked-band"], 0.0, hold=False)
+    maker = Cassette(ART, 1.0, tmp_path)
+    maker.idle = True  # as an install's premake: a shell not wanted yet is made while the tape sits
+    maker._stills_of(SPECS["smoked-band"], 0.0, hold=False)
     fresh = Cassette(ART, 1.0, tmp_path)
     fresh.use("smoked-band")
     assert isinstance(fresh.inside, Still) and fresh.inside.settled and fresh.travel.settled and not fresh._unbent
@@ -784,7 +804,59 @@ def test_the_next_tape_loads_as_soon_as_this_one_is_home(rig, monkeypatch):
     monkeypatch.setattr(ui.cassette, "ahead", lambda *a: asked.append(a))
     ui.draw()
     title, artist, album, year = rig.app.deck.coming()
-    assert asked and asked[-1] == (rig.app.shell_for(f"{title}|{artist}|{album}"), rig.app.sticker, album or title, year)
+    assert asked and asked[-1] == (rig.app.shell_for(f"{title}|{artist}|{album}"), rig.app.sticker, album or title, year, False)
+
+
+def test_at_an_albums_end_the_shell_random_picked_for_the_next_song_loads_ahead(rig, monkeypatch):
+    """Master: the queue does not say what comes after an album, so the next tape could not load ahead and the
+    deck stood empty 0.7 s on a Brick. With Random, the shell the next song will get is picked and loaded ahead."""
+    from tapedeck.ui import H, UI, W
+
+    pygame.display.init()
+    pygame.font.init()
+    rig.play("den", "library://album/album0")
+    rig.app.state.set("shell", "random")
+    ui = UI(rig.app, pygame.display.set_mode((W, H)), ART)
+    rig.until(lambda: ui.eject.ready)
+    monkeypatch.setattr(rig.app.deck, "coming", lambda: None)
+    asked = []
+    monkeypatch.setattr(ui.cassette, "ahead", lambda *a: asked.append(a))
+    ui.draw()
+    n = rig.app.deck.now()
+    song = "|".join(str(x or "") for x in (n.title, n.artist, n.album))
+    assert asked and asked[-1] == (rig.app.next_shell(song), rig.app.sticker, None, None)  # its shell, no label yet
+    assert rig.app.shell_for("First|Someone|Next album") == asked[-1][0]  # the song that comes gets it
+    rig.app.state.set("shell", "white")  # a shell chosen: nothing to pick ahead
+    asked.clear()
+    ui.draw()
+    assert not asked
+
+
+def test_the_next_tapes_load_waits_while_a_tape_moves_unless_the_song_has_changed(tape):
+    """Master, option A: loaded on a guess it waits while a tape moves (it cost the slide its frames on a Brick);
+    once the song has changed to it, it loads as the old tape goes out, or the deck stands empty for it (0.7 s)."""
+    import time
+
+    tape.use("white")
+    tape.moving = True
+    tape.ahead("smoked-band", "art", "Album", 1990)
+    tape._ahead.join(0.3)
+    assert tape._ahead.is_alive() and "smoked-band" not in tape._fronts  # waits
+    tape.ahead("smoked-band", "art", "Album", 1990, urgent=True)  # the song changed to it
+    end = time.monotonic() + 10
+    while "smoked-band" not in tape._packs.get("smoked-band", {}) and "smoked-band" not in tape._fronts and time.monotonic() < end:
+        time.sleep(0.01)
+    assert "smoked-band" in tape._fronts  # loaded while the tape moves
+    tape.moving = False
+    tape._ahead.join()
+    tape.moving = True
+    tape.ahead("clear", "art", "Other", 1990, urgent=True)  # the song changed, nothing loaded ahead for it
+    end = time.monotonic() + 10
+    while "clear" not in tape._fronts and time.monotonic() < end:
+        time.sleep(0.01)
+    assert "clear" in tape._fronts
+    tape.moving = False
+    tape._ahead.join()
 
 
 def test_a_see_through_tapes_glass_waits_for_the_next_tape_to_load(tape):

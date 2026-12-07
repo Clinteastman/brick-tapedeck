@@ -74,6 +74,8 @@ class App:
         self._setup_back = DECK  # where B goes from the settings page
         self.section_cursor = 0
         self.shell_cursor = 0
+        self._shells = {}  # Random: song: the shell it got (the last 200)
+        self._spare = None  # Random: the shell picked ahead for the next song nobody saw coming
         self.local = local if local and local.installed else None
         self._local = local  # for when it is downloaded later
         self.extras = extras
@@ -635,11 +637,26 @@ class App:
         return chosen if chosen in SHELL_CHOICES else "random"  # a shell for each song, until one is chosen: Chris
 
     def shell_for(self, song):
-        """The shell a song's tape is in: the chosen one, or for Random one the song picks (always the same)."""
+        """The shell a song's tape is in: the chosen one, or for Random one the song picks (always the same), but
+        for a song nobody saw coming (a new album): that one gets the shell picked for it ahead, by next_shell()."""
         if self.shell != "random":
             return self.shell
-        names = list(SHELLS)
-        return names[zlib.crc32(song.encode()) % len(names)]
+        if song not in self._shells:
+            names = list(SHELLS)
+            self._shells[song], self._spare = self._spare or names[zlib.crc32(song.encode()) % len(names)], None
+            if len(self._shells) > 200:
+                del self._shells[next(iter(self._shells))]
+        return self._shells[song]
+
+    def next_shell(self, after):
+        """Random: the shell the song after `after` will get, picked now, while the queue does not say what that
+        song is (an album's end), so that its tape loads ahead all the same. Master: a new album counts as known."""
+        if self.shell != "random":
+            return self.shell
+        if self._spare is None:
+            names = list(SHELLS)
+            self._spare = names[zlib.crc32(f"{after}|next".encode()) % len(names)]
+        return self._spare
 
     @property
     def sticker(self):

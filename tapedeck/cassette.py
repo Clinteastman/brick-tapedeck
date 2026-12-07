@@ -101,6 +101,7 @@ class Cassette:
         self.moving = False  # a tape is moving or fading: the next tape's loading waits, so as not to cost it frames
         self._packs = {}  # tape name: its pack picture
         self._ahead, self._ahead_key = None, None  # the thread loading the next tape's pictures, and for what
+        self._urgent = False  # that load need not wait while a tape moves: the song changed with nothing loaded
         self._closing = False  # it is closing: the background work stops
         self.inside = self.travel = None
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
@@ -157,29 +158,39 @@ class Cassette:
             self._spun = {}
             self._shown = [None, None, None]
 
-    def ahead(self, shell, sticker, look_key, year):
+    def ahead(self, shell, sticker, look_key, year, urgent=False):
         """A tape in this shell, with this label, is coming next: load what it needs (the shell, its pack, its
-        label's wear, an unbent inside) in the background now, so that putting it on is quick. On a Brick that is
-        most of the ~0.5 s the deck stood empty between the old tape and the new. One at a time."""
+        label's wear, its looks) in the background now, so that putting it on is quick. On a Brick that is most of
+        the ~0.5 s the deck stood empty between the old tape and the new. One at a time. It waits while a tape moves
+        (it cost the slide its frames), unless urgent: the song has changed and nothing was loaded ahead for it, so
+        the deck would stand empty for it. look_key None: the label is not known yet (the shell only)."""
         key = (shell, sticker, look_key, year)
+        if key == self._ahead_key and urgent:
+            self._urgent = True  # still loading what was guessed ahead: it need not wait any more
         if key == self._ahead_key or (self._ahead is not None and self._ahead.is_alive()):
             return
-        self._ahead_key = key
+        self._ahead_key, self._urgent = key, urgent
         spec = self._specs.get(shell)
-        look = look_for(look_key, stage_for(year, time.localtime().tm_year))
+        look = None if look_key is None else look_for(look_key, stage_for(year, time.localtime().tm_year))
+
+        def wait():
+            while self.moving and not self._urgent and not self._closing:
+                time.sleep(0.02)
+            if self._closing:
+                raise Closing
 
         def load():
             try:
                 if spec:
-                    self._still()
+                    wait()
                     self._front_of(spec)
-                    self._still()
+                    wait()
                     self._pack_art(spec)
-                if not (spec and spec["label"] == "strip" and sticker == "real"):
-                    self._still()
+                if look is not None and not (spec and spec["label"] == "strip" and sticker == "real"):
+                    wait()
                     self._layers(look)
                 if spec and spec.get("glass"):
-                    self._still()
+                    wait()
                     self._stills_of(spec)
             except Exception:  # loaded again when it goes on, where an error shows
                 pass
