@@ -20,6 +20,9 @@ same MIT licence as the rest of Tape Deck.
 The handwriting font art/fonts/Caveat.ttf is Copyright 2014 The Caveat Project
 Authors (https://github.com/googlefonts/caveat), under the SIL Open Font License,
 Version 1.1 (see art/fonts/OFL.txt).
+
+The key sounds in art/sounds are recordings from Freesound under CC0 1.0; their makers
+and sources are in art/sounds/CREDITS.md. tools/make_sounds.py cut them to size.
 The album cover seen in docs/demo.webp belongs to its owner.
 The code, screen layout and everything else here are original to Tape Deck and
 under the MIT licence (see LICENSE).

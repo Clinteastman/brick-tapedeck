@@ -26,6 +26,7 @@ from tapedeck.link import Link  # noqa: E402
 from tapedeck.localplayer import LocalPlayer  # noqa: E402
 from tapedeck import pixels  # noqa: E402
 from tapedeck.power import Power  # noqa: E402
+from tapedeck.sounds import Sounds  # noqa: E402
 from tapedeck.ui import H, UI, W  # noqa: E402
 from tapedeck.voice import Voice  # noqa: E402
 
@@ -75,7 +76,8 @@ def main():
     lights_back = True
     try:
         display = None if opts.fake else settings.Settings("tapedeck")  # LOOK, COLOUR, DIMMER shared by the apps
-        app = App(client, config, state, local, link=link, voice=Voice(HERE), power=None if opts.fake else Power(), leds=None if opts.fake else Leds(), extras=None if opts.fake else Extras(HERE), display=display)
+        app = App(client, config, state, local, link=link, voice=Voice(HERE), power=None if opts.fake else Power(), leds=None if opts.fake else Leds(), extras=None if opts.fake else Extras(HERE), display=display, sounds=Sounds(HERE / "art" / "sounds"))
+        app.sounds.start()  # at the first tick, after the first frame
         ui = UI(app, screen.surface, HERE / "art", look=app.look)
         inputs = Inputs()
         inputs.open()
@@ -125,6 +127,8 @@ def main():
                 app.extras.close()
             app.voice.close()
             app.unmute()
+            if app.sounds:
+                app.sounds.close()
         if link:
             link.stop()
         if local:

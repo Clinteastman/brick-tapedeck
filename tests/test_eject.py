@@ -314,3 +314,79 @@ def test_every_moment_has_a_real_place():
     for kind in (OUT, IN):
         for at in (0.0, POP, POP + WAIT, 0.36, DROP, DROP + PRESS):
             assert all(isinstance(v, (int, float)) for v in stance(kind, at))
+
+
+# the key sounds that go with it
+
+
+class Heard:
+    def __init__(self):
+        self.played = []
+
+    def play(self, name, delay=0.0):
+        self.played.append((name, delay))
+
+    def drop(self, name):
+        self.played = [(n, d) for n, d in self.played if n != name]
+
+    def use(self, device):
+        pass
+
+    def tick(self):
+        pass
+
+
+HOME_AT = (DROP + LAY) / FAST - 0.17  # insert.wav's click, as the tape is pressed home
+
+
+def test_a_new_song_pops_the_old_tape_out_and_clicks_the_new_one_home(rig, ui):
+    rig.app.sounds = Heard()
+    new_song(rig, ui)
+    assert rig.app.sounds.played == [("eject", 0.0)]
+    ui.now[0] += OUT_TIME + 0.01
+    ui.draw()
+    name, delay = rig.app.sounds.played[-1]
+    assert name == "insert" and delay == pytest.approx(HOME_AT)
+
+
+def test_a_song_chosen_in_the_lists_clicks_home_after_the_fade(rig, ui):
+    listed(rig, ui)
+    rig.app.sounds = Heard()
+    new_song(rig)
+    press(rig, ui, "start")
+    name, delay = rig.app.sounds.played[-1]
+    assert name == "insert" and delay == pytest.approx(FADE + HOME_AT)
+
+
+def test_the_lists_and_back_with_the_same_song_make_no_tape_sound(rig, ui):
+    rig.app.sounds = Heard()
+    listed(rig, ui)
+    press(rig, ui, "start")
+    assert rig.app.sounds.played == []
+
+
+def test_a_tape_that_does_not_move_makes_no_sound(rig, ui):
+    rig.app.sounds = Heard()
+    rig.app.state.set("tape_moves", False)
+    new_song(rig, ui)
+    assert rig.app.sounds.played == []
+
+
+def test_a_press_as_the_new_tape_goes_in_drops_its_click(rig, ui):
+    rig.app.sounds = Heard()
+    new_song(rig, ui)
+    ui.now[0] += OUT_TIME + 0.01
+    ui.draw()
+    assert rig.app.sounds.played[-1][0] == "insert"
+    press(rig, ui, "start")  # before it is home
+    assert ui.eject.kind is None and rig.app.sounds.played == [("eject", 0.0)]
+
+
+def test_a_press_in_the_fade_drops_the_click_to_come(rig, ui):
+    listed(rig, ui)
+    rig.app.sounds = Heard()
+    new_song(rig)
+    press(rig, ui, "start")
+    assert rig.app.sounds.played[-1][0] == "insert"
+    press(rig, ui, "b")
+    assert ui.eject.kind is None and rig.app.sounds.played == []

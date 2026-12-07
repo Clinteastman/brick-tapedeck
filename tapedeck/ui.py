@@ -24,12 +24,13 @@ from .cassette import ORIGINAL, Cassette
 from .dottape import AREA as TAPE_AREA
 from .dottape import DotTape, IconTape
 from .covers import Covers
-from .eject import FADE, FAST, IN, OUT, Eject
+from .eject import DROP, FADE, FAST, IN, LAY, OUT, Eject
 from .shelf import ACTIONS, ROWS
 from .voice import IDLE, LISTENING
 
 W, H = 1024, 768
 SCALE = 1.0  # the art's own size, which fills the screen's width
+HOME = 0.17  # seconds into insert.wav of its click, the tape pressed home
 TAPE_AT = (16, 10)
 LEFT, RIGHT = 40, 984
 RULER = 612
@@ -338,7 +339,7 @@ class UI:
                 return []  # its see-through shell is still being made: the deck stays empty a moment longer
             else:
                 self._swap = False
-                self.eject.start(IN, now, FAST)
+                self._move_tape(IN, now, now)
         sig = self._signature(now)
         changed = sig != self._sig
         if changed:
@@ -398,6 +399,7 @@ class UI:
         hurry = a.presses != self._pressed or a.deck.confirm or a.menu or self._banner()
         if (self.eject.kind or self._old) and (hurry or a.screen not in (DECK, SHELF, SEARCH) or (self.eject.kind and (a.screen != DECK or a.tape != "real"))):
             self.eject.stop()
+            self.app.unsound("insert")  # its click was to come as the tape went home
             self._swap = False
             self._old = self._new = None
             self._sig = None
@@ -406,12 +408,23 @@ class UI:
             self._pressed = a.presses
             self._fade(now)
             if a.screen == DECK and self._moves() and song != self._song and None not in (song, self._song):
-                self.eject.start(IN, now + FADE, FAST)  # a song chosen in the lists goes in once the deck can be seen
+                self._move_tape(IN, now, now + FADE)  # a song chosen in the lists goes in once the deck can be seen
             return
         if a.screen == DECK and not self.eject.kind and not self._old and self._moves() and song != self._song and None not in (song, self._song):
             self._pressed = a.presses
             self._swap = True
-            self.eject.start(OUT, now, FAST)  # with the old label: the new one is drawn once the tape is out
+            self._move_tape(OUT, now, now)  # with the old label: the new one is drawn once the tape is out
+
+    def _move_tape(self, kind, now, at):
+        """Start the tape moving, quickly, from at, with its sound: the eject as it comes out, and a
+        click as it is pressed home."""
+        self.eject.start(kind, at, FAST)
+        if self.eject.kind != kind:
+            return  # it did not start
+        if kind == OUT:
+            self.app.sound("eject", at - now)
+        else:
+            self.app.sound("insert", at - now + (DROP + LAY) / FAST - HOME)
 
     def _moves(self):
         a = self.app

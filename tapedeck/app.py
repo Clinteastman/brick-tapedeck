@@ -27,6 +27,7 @@ UNDUCK_AGAIN = 3.0
 LINE_UP = 25  # songs queued behind the one chosen
 LINK_CHECK = 10.0
 HOME_CHECK = 60.0
+SOUND_LOOK = 7.5  # seconds between looks for the Sound out, for the key sounds, while the Brick's player is off
 BRICK = "@brick"
 DECK, SHELF, SEARCH, PLAYERS, OPTIONS = "deck", "shelf", "search", "players", "options"
 SETUP, EXTRAS, SECTION, SHELL_PICKER = "setup", "extras", "section", "shells"
@@ -60,8 +61,11 @@ def short_output(label):
 
 
 class App:
-    def __init__(self, client, config, state, local=None, clock=time.monotonic, link=None, voice=None, power=None, leds=None, extras=None, display=None):
+    def __init__(self, client, config, state, local=None, clock=time.monotonic, link=None, voice=None, power=None, leds=None, extras=None, display=None, sounds=None):
         self.client, self.config, self.state = client, config, state
+        self.sounds = sounds
+        self._whirring = False  # while the reels wind
+        self._sound_look_due = 0.0  # when to look again for a Sound out plugged in (or pulled out)
         # LOOK, COLOUR and DIMMER, shared by the Brick apps (brick-ui); away from the Brick, kept with the state
         self.display = display or settings.Settings("tapedeck", state.path.parent / "brick-ui.json")
         self.look = self.display.look()
@@ -76,6 +80,10 @@ class App:
             local.output = state.get("sound_output") or ""
         if self.local and (config["brick_player"] or state.get("brick_player")):
             self.local.start()
+        if sounds and local is not None and local.output:
+            local.look()  # so the key sounds can find the Brick's Sound out
+        if sounds:
+            sounds.use(self._sound_out())
         self.link = link
         self._link_due = 0.0
         self.wake = Wake()
@@ -130,6 +138,13 @@ class App:
 
     def tick(self):
         self.check_wake()
+        if self.sounds:
+            self._look_for_sound_out()
+            self.sounds.use(self._sound_out())
+            self.sounds.tick()
+            if self._whirring and (not self.deck.winding or self.screen != DECK):
+                self._whirring = False
+                self.sounds.unwind()
         self._log_after_waking()
         self.client.pump()
         self.deck.tick()
@@ -479,7 +494,7 @@ class App:
         """A section's rows: (name, what it is set to, what it does)."""
         key = key or self.section
         if key == "music":
-            return [*self.deck.options(), *self._sound_row()]
+            return [*self.deck.options(), *self._key_sounds_row(), *self._sound_row()]
         if key == "tape":
             return [
                 ("TAPE", TAPES[self.tape], "Real, made of dots, or an icon and the cover"),
@@ -526,6 +541,48 @@ class App:
         self.local.choose_output(name)
         if was_on:
             self.deck.say(f"This Brick plays through {short_output(label)} in a moment.")
+
+    @property
+    def key_sounds(self):
+        return self.state.get("key_sounds", True) is not False
+
+    def _key_sounds_row(self):
+        if not self.sounds:
+            return []
+        return [("Key sounds", "On" if self.key_sounds else "Off", "A clunk from each key, and a whirr as it winds")]
+
+    def _look_for_sound_out(self):
+        """While the Brick's player is on, it looks for its Sound out itself. While it is off, look
+        now and then, so the key sounds move to the dongle when it is plugged in."""
+        local = self._local
+        if not (self.key_sounds and local is not None and local.output) or getattr(local, "on", False):
+            return
+        if self._clock() >= self._sound_look_due:
+            self._sound_look_due = self._clock() + SOUND_LOOK
+            local.look()  # in the background
+
+    def _sound_out(self):
+        """Where the key sounds go: the Brick's own Sound out while it is plugged in, else the usual one."""
+        local = self._local
+        if local is not None and local.output and local.output_here():
+            return local.output
+        return ""
+
+    def sound(self, name, delay=0.0):
+        """Play a key sound on the Brick, unless they are turned off."""
+        if self.sounds and self.key_sounds:
+            self.sounds.play(name, delay)
+
+    def unsound(self, name):
+        """A key sound still to come is not wanted after all."""
+        if self.sounds:
+            self.sounds.drop(name)
+
+    def _whirr(self, button):
+        """Whirr while the reels wind: from the press until the wind is done, as they turn."""
+        if self.sounds and self.key_sounds:
+            self._whirring = True
+            self.sounds.wind("ffwd" if button == "right" else "rewind")
 
     def _follow_extras(self):
         said = self.extras.poll() if self.extras else None
@@ -608,6 +665,11 @@ class App:
             self.state.set("screen_off", limits[(limits.index(self.screen_limit()) + 1) % len(limits)])
         elif name == "LEDs":
             self.state.set("leds", self.state.get("leds", True) is False)
+        elif name == "Key sounds":
+            self.state.set("key_sounds", not self.key_sounds)
+            if not self.key_sounds:
+                self._whirring = False
+                self.sounds.hush()
         elif settings.press_row(self.display, name, button):
             self.look = self.display.apply(self.look)
 
@@ -766,7 +828,9 @@ class App:
                 self.client.use_token(self.config.token())
                 d.say("Trying again.")
             else:
-                d.play_pause()
+                said = d.play_pause()
+                if said:
+                    self.sound(said)  # on the press, not when Music Assistant answers
         elif button == "b":
             self.show(SHELF)
         elif button == "x":
@@ -778,7 +842,8 @@ class App:
         elif button == "r1":
             d.next()
         elif button in ("left", "right"):
-            d.seek(1 if button == "right" else -1)
+            if d.seek(1 if button == "right" else -1):
+                self._whirr(button)
         elif button in ("up", "down"):
             d.nudge_volume(1 if button == "up" else -1)
         elif button == "select":

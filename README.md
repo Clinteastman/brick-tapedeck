@@ -21,6 +21,12 @@ On the Brick, with the LEDs following the artwork:
 - Pick the tape's shell from a grid of pictures, or Random for one per song. Some came with only a
   paper strip, and the song is written on it by hand (Options, Tape, Shell). Clear, smoked and metal-framed shells show
   the whole of the tape inside, bent by their thick plastic.
+- The keys sound like a real deck: a clunk for play and pause, a whirr while you wind, and the old
+  tape popping out and the new one clicking home when the song changes (Options, Music, Key sounds).
+  These sounds belong to the deck, not the speakers: they always play on the Brick itself, at its
+  own volume, even when the music is on another speaker, and never go through Music Assistant.
+  They come out of the Brick's Sound out, such as a USB-C dongle, while it is plugged in. The
+  recordings are CC0, from Freesound (`art/sounds/CREDITS.md`).
 - The LEDs take the artwork's colour and turn round the sticks like the reels.
 - A queue you can see and change: play next, add, move and remove, or go back to what has played.
 - Carries on with similar music when the queue ends, if you like (Options, Music, Keep playing).
