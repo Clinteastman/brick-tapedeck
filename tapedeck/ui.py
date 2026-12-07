@@ -7,6 +7,7 @@ The shared parts, letters and display looks (plain, VFD, dot-matrix) come from b
 
 import time
 import zlib
+from pathlib import Path
 
 import pygame
 
@@ -16,9 +17,9 @@ from brick_ui.fonts import font as dejavu
 from brick_ui.style import AMBER, BG, DIM, INK, LINE, TAPES
 
 from . import client as net
-from . import qr
-from .app import BRICK, DECK, DISPLAY, EXTRAS, OPTIONS, PLAYERS, SEARCH, SETUP, SHELF
-from .cassette import Cassette
+from . import qr, thumbs
+from .app import BRICK, DECK, EXTRAS, OPTIONS, PLAYERS, SEARCH, SECTION, SETUP, SHELF, SHELL_COLS, SHELL_PICKER
+from .cassette import ORIGINAL, Cassette
 from .dottape import AREA as TAPE_AREA
 from .dottape import DotTape, IconTape
 from .covers import Covers
@@ -44,6 +45,11 @@ def colour_for(text):
 
 
 SPEAKER_ROWS = 7  # the most the Speakers screen has room for
+STRIP_AT = 468  # the Options page's rule over the chosen section's name, clear of the mini bar under it
+TILE_MOVES = 8  # times a second the chosen section's picture moves
+THUMB = thumbs.SIZE  # a tape's picture in the picker, baked by tools/make_thumbs.py
+THUMB_GAP = 16
+THUMB_STEP = 144  # one row of the picker: the picture, its name and a gap
 
 
 def off_screen(first, shown, total):
@@ -104,6 +110,8 @@ class UI:
         self._sig = None
         self._second = None
         self._frame = None
+        self._thumbs = {}
+        self._art = Path(art)
 
     # text
 
@@ -422,11 +430,13 @@ class UI:
                 d.volume(), p.get("volume_muted"), bool(d.cue), blink, id(cover) if cover is not None else None, d.loaded, tuple(d.badges()), bool(d.song()), a.likes.liked(d.song()),
             )  # fmt: skip
         if a.screen == OPTIONS:
-            return base + (a.option_cursor, tuple(a.option_rows()), self._mini())
+            return base + (a.option_cursor, tuple(a.option_tiles()), self._mini(), int(now * TILE_MOVES))
         if a.screen == EXTRAS:
             return base + (a.extra_cursor, tuple(a.extras.rows()), self._mini())
-        if a.screen == DISPLAY:
-            return base + (a.display_cursor, tuple(a.display_rows()), self._mini())
+        if a.screen == SECTION:
+            return base + (a.section, a.section_cursor, tuple(a.section_rows()), self._mini())
+        if a.screen == SHELL_PICKER:
+            return base + (a.shell_cursor,)
         if a.screen == SETUP:
             s = a.setup
             return base + (s.code, s.status, s.open_now, s.locked, int(now / 5))
@@ -707,12 +717,65 @@ class UI:
         self.text(x + w // 2, y + 39, label, size, AMBER if on else INK, "centre")
 
     def _draw_options(self):
-        self._rows("Options", self.app.option_rows(), self.app.option_cursor)
-        self.hints([("A", "Change"), ("B", "Back"), ("X", "Speakers"), ("START+SELECT", "Quit")])
+        """The sections, as FM-1's first screen: names down the left, line pictures beside them, the chosen one's
+        name and what it holds under a rule (brick-ui's parts.home)."""
+        a = self.app
+        tiles = [parts.Tile(name, picture, AMBER, about, value) for _, name, picture, about, value in a.option_tiles()]
+        self.p.title("Options")
+        parts.home(self.p, tiles, a.option_cursor, int(self._clock() * TILE_MOVES) / TILE_MOVES, strip=STRIP_AT)
+        self._mini_bar()
+        self.hints([("A", "Open"), ("B", "Back"), ("X", "Speakers"), ("START+SELECT", "Quit")])
 
-    def _draw_display(self):
-        self._rows("Display", self.app.display_rows(), self.app.display_cursor)
-        self.hints([("LEFT/RIGHT", "Change"), ("B", "Back")])
+    def _draw_section(self):
+        a = self.app
+        rows = a.section_rows()
+        name = dict((k, n) for k, n, *_ in a.option_tiles()).get(a.section, "Options")
+        self._rows(name, rows, a.section_cursor)
+        on_shell = rows and rows[min(a.section_cursor, len(rows) - 1)][0] == "SHELL"
+        self.hints([("A", "Pick") if on_shell else ("LEFT/RIGHT", "Change"), ("B", "Back")])
+
+    def thumb(self, key):
+        """A tape's picture for the picker, loaded once (the Original drawn once), or None when it is not there."""
+        if key not in self._thumbs:
+            try:
+                if key == ORIGINAL:
+                    picture = thumbs.picture(Cassette(self._art, SCALE), self.eject.deck, key, self._label_args("", "", None)[0], self.fit)
+                else:
+                    picture = pygame.image.load(str(self._art / "shells" / "thumbs" / f"{key}.png"))
+                picture = picture.convert() if pygame.display.get_surface() else picture
+            except (OSError, pygame.error):
+                picture = None
+            if key == ORIGINAL and self.eject.deck is None:
+                return picture  # the deck's picture is still loading: drawn again with it, through the holes
+            self._thumbs[key] = picture
+        return self._thumbs[key]
+
+    def _draw_shells(self):
+        """The tape picker: a picture of each tape, five to a row, the chosen one edged in amber. The pictures are
+        photos, so they keep their true colours in every look."""
+        a = self.app
+        tiles = a.shell_tiles()
+        at = min(a.shell_cursor, len(tiles) - 1)
+        self.p.title("Pick a tape", right=tiles[at][1])
+        w, h = THUMB
+        for i, (key, name) in enumerate(tiles):
+            on = i == at
+            x = LEFT + (i % SHELL_COLS) * (w + THUMB_GAP)
+            y = 110 + (i // SHELL_COLS) * THUMB_STEP
+            box = pygame.Rect(x, y, w, h)
+            if on:
+                self.p.rect(AMBER, box.inflate(12, 12), 3)
+            picture = self.thumb(key)
+            if picture is None:
+                self.p.rect(LINE, box, 1)
+                self.text(box.centerx, box.centery, name, 2, DIM, "centre", width=w - 12)
+            else:
+                self.screen.fill((0, 0, 0), box)
+                self.screen.blit(picture, box)
+                self.kept.append(box)
+            mark = "* " if key == a.shell else ""
+            self.text(box.centerx, y + h + 20, mark + name, 2, AMBER if on else DIM, "centre", width=w)
+        self.hints([("D-PAD", "Move"), ("A", "Pick"), ("B", "Back")])
 
     def _draw_extras(self):
         x = self.app.extras

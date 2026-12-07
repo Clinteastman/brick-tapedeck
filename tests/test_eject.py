@@ -181,17 +181,12 @@ def test_it_can_be_turned_off_and_other_screens_do_not_do_it(rig, ui):
     assert ui.eject.kind is None
     press(rig, ui, "x")
     assert ui.eject.kind is None
-    rig.press("start")
-    rows = [r[0] for r in rig.app.option_rows()]
-    for _ in range(rows.index("Display")):
-        rig.press("down")
+    from test_sections import open_section, to_row
+
+    open_section(rig, "tape")
+    to_row(rig, "Moving tape")
     rig.press("a")
-    assert rig.app.screen == "display"
-    rows = [r[0] for r in rig.app.display_rows()]
-    for _ in range(rows.index("Moving tape")):
-        rig.press("down")
-    rig.press("a")
-    assert dict((r[0], r[1]) for r in rig.app.display_rows())["Moving tape"] == "Off" and rig.app.state.get("tape_moves") is False
+    assert dict((r[0], r[1]) for r in rig.app.section_rows())["Moving tape"] == "Off" and rig.app.state.get("tape_moves") is False
     rig.press("b")
     rig.press("b")
     assert rig.app.screen == "deck"

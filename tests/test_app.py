@@ -1041,12 +1041,12 @@ def test_odd_items_are_skipped(bad):
 
 def test_options_change_shuffle_repeat_and_keep_playing(rig):
     rig.play("den", ALBUM)
-    rig.press("start")
-    assert rig.app.screen == "options" and [v for _, v, _ in rig.deck.options()] == ["Off", "Off", "Off"]
+    rig.press("start", "a")
+    assert rig.app.section == "music" and [v for _, v, _ in rig.deck.options()] == ["Off", "Off", "Off"]
     rig.press("a")
     rig.until(lambda: rig.deck.options()[0][1] == "On")
     for want in ("All", "One song", "Off", "All"):
-        rig.app.option_cursor = 1
+        rig.app.section_cursor = 1
         rig.press("a")
         rig.until(lambda: rig.deck.options()[1][1] == want)  # noqa: B023
     assert rig.deck.badges() == ["Shuf", "Rpt"]
@@ -1054,14 +1054,14 @@ def test_options_change_shuffle_repeat_and_keep_playing(rig):
     rig.until(lambda: rig.deck.options()[2][1] == "On")
     assert rig.server.commands("player_queues/shuffle") == [{"queue_id": "den", "shuffle_enabled": True}]
     assert rig.server.commands("player_queues/autoplay") == [{"queue_id": "den", "autoplay_enabled": True}]
-    rig.press("b")
+    rig.press("b", "b")
     assert rig.app.screen == "deck"
 
 
 def test_options_without_a_speaker_say_so(make_rig):
     rig = make_rig(player=None).start()
     rig.until(lambda: rig.app.screen == "players")
-    rig.press("b", "start", "a")
+    rig.press("b", "start", "a", "a")
     assert rig.deck.toast == "Choose a speaker first." and not rig.server.commands("player_queues/shuffle")
 
 
@@ -1126,10 +1126,13 @@ def test_only_the_brick_playing_counts_for_staying_awake(rig):
 
 
 def test_screen_off_can_be_changed_and_is_remembered(rig):
-    rig.press("start", "up", "up")
+    from test_sections import open_section, to_row
+
+    open_section(rig, "screen")
+    to_row(rig, "Screen off")
     for want, word in ((300, "5 min"), (0, "Never"), (30, "30 sec"), (60, "1 min")):
         rig.press("a")
-        assert rig.app.screen_limit() == want and rig.app.option_rows()[-2][1] == word
+        assert rig.app.screen_limit() == want and dict(r[:2] for r in rig.app.section_rows())["Screen off"] == word
         assert State(rig.folder).get("screen_off") == want
     rig.app.state.data["screen_off"] = "rubbish"
     assert rig.app.screen_limit() == 60

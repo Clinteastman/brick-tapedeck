@@ -269,9 +269,10 @@ def test_the_lights_can_be_left_alone(rig):
     rig.app.leds = leds = FakeLeds()
     rig.play("den", "library://album/album1")
     rig.until(lambda: leds.log)
-    rows = [r[0] for r in rig.app.option_rows()]
-    rig.app.option_cursor = rows.index("LEDs")
-    rig.app.show("options")
+    from test_sections import open_section, to_row
+
+    open_section(rig, "screen")
+    to_row(rig, "LEDs")
     rig.press("a")
     rig.until(lambda: leds.log[-1] == "restore")
     assert State(rig.folder).get("leds") is False
@@ -280,7 +281,7 @@ def test_the_lights_can_be_left_alone(rig):
 
 
 def test_no_led_option_where_there_are_none(rig):
-    assert "LEDs" not in [r[0] for r in rig.app.option_rows()]
+    assert "LEDs" not in [r[0] for r in rig.app.section_rows("screen")]
 
 
 def test_the_colour_of_a_cover_is_worked_out_with_it():
