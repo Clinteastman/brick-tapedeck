@@ -72,6 +72,10 @@ def roll_sizes(progress):
     return math.sqrt(hi - p * (hi - lo)), math.sqrt(lo + p * (hi - lo))
 
 
+class Closing(Exception):
+    """The cassette is closing: what was being made is not wanted."""
+
+
 class Cassette:
     def __init__(self, art, scale, kept=None):
         """kept: the folder the see-through shells' bent looks are kept in, or None."""
@@ -94,8 +98,10 @@ class Cassette:
         self._soft = None  # the soft deck a moving see-through tape is bent over
         self._premaking = None  # the thread making the looks of shells not wanted yet
         self.idle = False  # the tape sits on the deck, nothing moving: shells not wanted yet may be made
+        self.moving = False  # a tape is moving or fading: the next tape's loading waits, so as not to cost it frames
         self._packs = {}  # tape name: its pack picture
         self._ahead, self._ahead_key = None, None  # the thread loading the next tape's pictures, and for what
+        self._closing = False  # it is closing: the background work stops
         self.inside = self.travel = None
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
         load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
@@ -165,11 +171,15 @@ class Cassette:
         def load():
             try:
                 if spec:
+                    self._still()
                     self._front_of(spec)
+                    self._still()
                     self._pack_art(spec)
                 if not (spec and spec["label"] == "strip" and sticker == "real"):
+                    self._still()
                     self._layers(look)
                 if spec and spec.get("glass"):
+                    self._still()
                     self._stills_of(spec)
             except Exception:  # loaded again when it goes on, where an error shows
                 pass
@@ -252,16 +262,16 @@ class Cassette:
                 inside.packs(sizes, roll)
                 while inside.bake.work(MAKE_MS):
                     time.sleep(rest)
-                    while not hold and not self.idle:  # a shell not wanted yet waits while a tape moves or fades
-                        time.sleep(0.05)
+                    while not hold and not self.idle and not self._closing:  # a shell not wanted yet waits while
+                        time.sleep(0.05)  # a tape moves or fades
+                    self._still()
             pictures = [looks[0].view.copy(), cut_out(looks[1])]
             for kind, picture in zip((REST, TRAVEL), pictures):
                 self._kept.save(art, spec, kind, sizes, picture)
         stills = (Still(pictures[0], sizes), Still(pictures[1], sizes))
-        if hold:
-            if len(self._stills) > 2:  # this tape's, the next's and the last's
-                self._stills = {k: v for k, v in self._stills.items() if self.inside in v or self.travel in v}
-            self._stills[name] = stills
+        if hold:  # this tape's and the next's only (a tape skipped before it went on is let go)
+            wanted = {self.shell, self._ahead_key[0] if self._ahead_key else None, name}
+            self._stills = {**{k: v for k, v in self._stills.items() if k in wanted}, name: stills}
         return stills, looks
 
     def _bender(self, spec, stills):
@@ -280,6 +290,9 @@ class Cassette:
         self._making = {k: v for k, v in self._making.items() if v.is_alive()}
         if any(k != self.shell for k in self._benders):  # each look holds about 12 MB as it bends: only this tape's
             self._benders = {k: v for k, v in self._benders.items() if k == self.shell}
+        if any(k != self.shell or k in self._stills or k in self._benders for k in self._unbent):  # ~14 MB a shell:
+            self._unbent = {k: v for k, v in self._unbent.items()  # only while this tape has nothing better
+                            if k == self.shell and k not in self._stills and k not in self._benders}
 
     def ripen(self):
         """Put in this shell's bent looks if they have been made since. Returns whether the look changed (bent at
@@ -301,7 +314,8 @@ class Cassette:
         (most of it is loading pictures, blits and numpy, which let the frames go on). One shell at a time."""
         self._collect()
         spec = self._specs.get(shell)
-        if not spec or not spec.get("glass") or shell in self._benders or self._making:
+        waits = self.loading and shell in self._stills  # its pictures look right a while: the next tape first
+        if not spec or not spec.get("glass") or shell in self._benders or self._making or waits:
             if self.idle and not self._making:
                 self._premake()
             return
@@ -335,8 +349,10 @@ class Cassette:
                     return
                 tried.add(spec["name"])
                 try:
-                    while not self.idle:
+                    while not self.idle and not self._closing:
                         time.sleep(0.25)
+                    if self._closing:
+                        return
                     self._stills_of(spec, IDLE_REST, hold=False)
                     heap.trim()
                 except Exception:  # made when it is wanted, where an error shows
@@ -373,6 +389,21 @@ class Cassette:
             inside.packs(self._sizes(progress), self._roll)
             inside.bake.finish()
         self._spun, self._shown = {}, [None, None, None]
+
+    def _still(self):
+        """Wait while a tape moves or fades (work in the background costs it frames on a Brick)."""
+        while self.moving and not self._closing:
+            time.sleep(0.02)
+        if self._closing:
+            raise Closing
+
+    def close(self, wait=1.0):
+        """Stop the work in the background and wait for it (a little): pictures made as the screen goes could crash."""
+        self._closing = True
+        end = time.monotonic() + wait
+        for thread in [self._ahead, self._premaking, *self._making.values()]:
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(max(0.0, end - time.monotonic()))
 
     @property
     def loading(self):

@@ -34,7 +34,6 @@ HOME = 0.17  # seconds into insert.wav of its click, the tape pressed home
 TAPE_AT = (16, 10)
 COVER_WAIT = 0.1  # seconds the empty deck may wait for a new song's cover; later, it goes on once the tape is home
 LOAD_WAIT = 0.1  # and for the new tape's pictures, loaded as the old one went out (bent, not plain, as it goes in)
-AHEAD = 10.0  # seconds before a song ends that the next tape's pictures are loaded again, if the queue has changed
 LAND = 0.3  # seconds a see-through tape takes to fade from its travel look into its look at rest, once home
 TURN = 0.3  # and from its look at rest into its travel look, before it comes out
 LEFT, RIGHT = 40, 984
@@ -330,16 +329,14 @@ class UI:
             # bent inside is made in the background once the tape is home and has faded into it (made as it moved,
             # or as it faded, it cost those their frames on a Brick)
             n = a.deck.now()
+            coming = a.deck.coming()  # the next song's tape, loaded first, as soon as this one is home, so that a skip
+            if coming:  # has it ready (loaded as the old tape went out, it cost the slide its frames on a Brick); and
+                self._ahead(*coming)  # again if the queue changes
             self.cassette.prepare(a.shell_for("|".join(str(x or "") for x in (n.title or "Nothing playing", n.artist, n.album))), self._progress(n))
             if a.screen == DECK and self.cassette.ripen():  # made: it fades into its bent look
                 self._fade(now, LAND, self._tape_rect())
-            near = n.duration and n.duration - n.elapsed < AHEAD
-            # the next song's tape is loaded as soon as this one is settled, so a skip has it ready (loaded as the
-            # old tape went out, it cost the slide its frames on a Brick); and again near the end, if the queue changed
-            coming = a.deck.coming() if near or not self.cassette.making else None
-            if coming:
-                self._ahead(*coming)
         self.cassette.idle = a.screen == DECK and not (self.eject.kind or self._swap or self._old)
+        self.cassette.moving = bool(self.eject.kind or self._old)
         if self.eject.kind or a.screen != DECK or a.tape != "real" or a.deck.confirm or a.menu:
             self.cassette.bend(3)  # a see-through shell's inside, bent while it is not on view
         a.bending = self.cassette.bending

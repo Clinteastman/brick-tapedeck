@@ -28,6 +28,7 @@ def tape(monkeypatch):
     made.screen = screen
     made.font = pygame.font.Font(None, 20)
     yield made
+    made.close()
     pygame.display.quit()
 
 
@@ -356,8 +357,10 @@ def test_the_tape_screen_keeps_frames_coming_while_a_shell_bends(rig, monkeypatc
     rig.app.state.set("shell", "smoked-band")
     rig.app.deck.reel_speed = lambda: 0  # paused: the reels do not keep it going
     ui.draw()
-    ui.cassette._making["smoked-band"].join()
-    ui.draw()  # its bent looks go in
+    while ui.cassette._making or ui.cassette.inside.bake is None:  # the next tape first, then this one's glass
+        for thread in list(ui.cassette._making.values()):
+            thread.join()
+        ui.draw()  # its bent looks go in
     ui.cassette.inside.bake.dirty(ui.cassette.windows[0].inflate(200, 200))  # as when a pack grows
     ui.draw()
     assert ui.cassette.inside.glass and rig.app.bending and rig.app.pace(False) >= PACE > NORMAL
@@ -413,7 +416,10 @@ def test_a_see_through_shell_is_made_in_the_background_before_it_goes_on(tape):
     assert not tape._making
 
 
-def test_a_see_through_shell_made_for_nothing_is_kept_for_later(tape):
+def test_only_this_tapes_and_the_next_tapes_looks_are_held(tape):
+    """Master: memory climbed on a Brick over 20 skips. Each shell's looks hold MBs: only this tape's and the next's
+    are held (one made for a song that went is let go; on the card it is kept, so it loads at once if it comes back),
+    and a shell's unbent looks only until it has its made ones."""
     tape.use("black-matte")
     tape.prepare("smoked-band")
     tape.prepare("clear")  # the song changed while it was being made: one at a time
@@ -422,8 +428,20 @@ def test_a_see_through_shell_made_for_nothing_is_kept_for_later(tape):
     tape.prepare("clear")
     assert list(tape._making) == ["clear"]
     tape._making["clear"].join()
-    tape.prepare("white")  # a solid shell now: nothing is made, and the two made are kept for later
-    assert not tape._making and set(tape._stills) == {"smoked-band", "clear"}
+    assert set(tape._stills) == {"clear"}  # smoked-band's song went
+    tape.use("clear")
+    tape.ahead("smoked-label", "art", "key", 1990)
+    tape._ahead.join()
+    assert set(tape._stills) == {"clear", "smoked-label"}
+    tape.use("smoked-label")
+    tape.ahead("smoked-band", "art", "key", 1990)
+    tape._ahead.join()
+    assert set(tape._stills) == {"smoked-label", "smoked-band"}
+    tape.use("smoked-wide")  # nothing made for it yet: unbent for now
+    assert set(tape._unbent) == {"smoked-wide"}
+    tape.prepare("smoked-wide")
+    tape._making["smoked-wide"].join()
+    assert tape.ripen() and not tape._unbent
 
 
 def test_a_see_through_tape_fades_into_its_travel_look_goes_out_and_in_in_it_then_fades_into_its_look_at_rest(rig):
@@ -611,6 +629,30 @@ def test_the_see_through_shells_are_all_made_and_kept_while_the_tape_sits(tmp_pa
 
 
 @pytest.mark.premake
+def test_closing_stops_the_work_in_the_background_before_the_screen_goes(tmp_path, monkeypatch):
+    """Pictures made as the screen closed could crash Tape Deck as it quit."""
+    import threading
+
+    from brick_ui import glass
+
+    from tapedeck import cassette
+
+    monkeypatch.setattr(cassette, "IDLE_REST", 0.01)
+    monkeypatch.setattr(cassette, "MAKE_MS", 0.2)
+    going = threading.Event()
+    real = glass.Bake.work
+    monkeypatch.setattr(glass.Bake, "work", lambda self, ms=3.0: going.set() or real(self, ms))
+    tape = Cassette(ART, 1.0, tmp_path)
+    tape.use("white")
+    tape.idle = True
+    tape._premake()
+    assert going.wait(60)  # bending a look
+    tape.close()
+    assert not tape._premaking.is_alive()
+    assert len(list(tmp_path.glob("*.look"))) < 2 * len(SEE)  # stopped part way, not run to the end
+
+
+@pytest.mark.premake
 def test_making_shells_not_wanted_yet_stops_while_a_tape_moves(tmp_path, monkeypatch):
     """A skip while they are being made: the slide has the Brick to itself."""
     import threading
@@ -714,10 +756,9 @@ def test_the_queue_says_which_song_is_coming(rig):
     assert title and title != rig.app.deck.now().title
 
 
-def test_the_next_tape_loads_once_this_one_is_settled_and_again_near_the_end(rig, monkeypatch):
+def test_the_next_tape_loads_as_soon_as_this_one_is_home(rig, monkeypatch):
     """So that a skip has it ready: loaded as the old tape went out, it cost the slide its frames on a Brick."""
-    from tapedeck.deck import NowPlaying
-    from tapedeck.ui import AHEAD, H, UI, W
+    from tapedeck.ui import H, UI, W
 
     pygame.display.init()
     pygame.font.init()
@@ -727,20 +768,26 @@ def test_the_next_tape_loads_once_this_one_is_settled_and_again_near_the_end(rig
     rig.until(lambda: ui.eject.ready and rig.app.deck.coming())
     asked = []
     monkeypatch.setattr(ui.cassette, "ahead", lambda *a: asked.append(a))
-    playing = rig.app.deck.now()
-    left = [AHEAD + 5]
-    monkeypatch.setattr(rig.app.deck, "now", lambda: NowPlaying(title=playing.title, artist=playing.artist, album=playing.album,
-                                                                 duration=200.0, elapsed=200.0 - left[0], state="playing"))
-    making = [True]
-    monkeypatch.setattr(type(ui.cassette), "making", property(lambda self: making[0]))
-    ui.draw()
-    assert asked == []  # this tape's looks are still being made
-    making[0] = False
     ui.draw()
     title, artist, album, year = rig.app.deck.coming()
     assert asked and asked[-1] == (rig.app.shell_for(f"{title}|{artist}|{album}"), rig.app.sticker, album or title, year)
-    asked.clear()
-    making[0] = True
-    left[0] = AHEAD - 1
-    ui.draw()
-    assert asked  # near the end, whatever else is going on
+
+
+def test_a_see_through_tapes_glass_waits_for_the_next_tape_to_load(tape):
+    """Its pictures look right for a while; the next tape loaded first is what a skip needs."""
+    import threading
+
+    tape.use("black-matte")
+    tape.prepare("smoked-band")
+    tape._making["smoked-band"].join()
+    tape.use("smoked-band")  # home, in its pictures
+    hold = threading.Event()
+    tape._ahead = threading.Thread(target=hold.wait, daemon=True)  # the next tape loading
+    tape._ahead.start()
+    tape.prepare("smoked-band")
+    assert not tape._making  # waits
+    hold.set()
+    tape._ahead.join()
+    tape.prepare("smoked-band")
+    assert list(tape._making) == ["smoked-band"]  # now its glass
+    tape._making["smoked-band"].join()

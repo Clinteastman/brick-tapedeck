@@ -80,7 +80,7 @@ def main():
     state = State(folder)
     link = None if opts.fake else Link(HERE, config, state.get("server_id") or "")
     clock, began, frames, worst, busy = pygame.time.Clock(), time.monotonic(), 0, 0.0, 0.0
-    shown = app = None
+    shown = app = ui = None
     lights_back = True
     try:
         display = None if opts.fake else settings.Settings("tapedeck")  # LOOK, COLOUR, DIMMER shared by the apps
@@ -149,6 +149,8 @@ def main():
         client.stop()
         if fake:
             fake.stop()
+        if ui:
+            ui.cassette.close()  # its pictures made in the background, before the screen goes
         screen.close()  # its textures before pygame goes
         pygame.quit()
         if temp:
