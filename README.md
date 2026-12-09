@@ -33,6 +33,9 @@ speakers in them are made up.
 - Keeps your place when Music Assistant restarts or the Brick sleeps.
 - Optional: search by voice, and use it away from home through your own Cloudflare Tunnel.
 
+Want the same tape on a Home Assistant dashboard? The [Tape Deck card](https://github.com/Clinteastman/tapedeck-card)
+shows any media player as a Tape Deck cassette, drawn with this app's shells and labels.
+
 It is a hobby project. It is tested on one TrimUI Brick Pro with KNULLI and Music
 Assistant 2.11. Other devices may need different button numbers (`tapedeck/inputs.py`).
 
