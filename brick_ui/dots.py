@@ -21,6 +21,7 @@ import math
 import pygame
 
 from .painter import Painter
+from .smooth import smoothscale
 from .style import AMBER, DIM, INK
 
 STEP = 8  # px between dots along a line
@@ -46,7 +47,7 @@ def stamp(r: float, colour) -> pygame.Surface:
         big = pygame.Surface((size * 4, size * 4), pygame.SRCALPHA)
         big.fill((*key[1], 0))  # see-through pixels in the dot's own colour: no dark fringe when smoothed
         pygame.draw.circle(big, (*key[1], 255), (size * 2, size * 2), r * 4)
-        got = _STAMPS[key] = pygame.transform.smoothscale(big, (size, size))
+        got = _STAMPS[key] = smoothscale(big, (size, size))
     return got
 
 
@@ -155,7 +156,7 @@ def _grey(img, size) -> list[list[float]]:
     w, h = size
     if isinstance(img, pygame.Surface):
         src = img.convert(24) if img.get_bitsize() < 24 else img
-        small = pygame.transform.smoothscale(src, size) if src.get_size() != size else src
+        small = smoothscale(src, size) if src.get_size() != size else src
         out = []
         for j in range(h):
             row = []

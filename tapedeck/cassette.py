@@ -14,8 +14,10 @@ from pathlib import Path
 
 import pygame
 
-from .pixels import ready
-from .seethrough import Inside
+from . import heap
+from .eject import AT as DECK_AT
+from .pixels import ready, smoothscale
+from .seethrough import REST, TRAVEL, Inside, Kept, Still, cut_out, make_glass, soft_deck
 
 ART = Path(__file__).resolve().parent.parent / "art"
 NATIVE = (992, 584)
@@ -36,6 +38,8 @@ ORIGINAL = "original"  # the app's first tape, SideB's drawn shell
 PHOTO_HOLE = 64  # half the square round a photo shell's hub hole (the hole is 62 across the middle)
 PEN = (34, 44, 110)  # the ink the song is written on a strip in
 MAKE_MS, MAKE_REST = 12, 0.003  # a background make bends in goes of 12 ms, with 3 ms between for the frames
+IDLE_REST = 0.03  # making the looks of shells not wanted yet, while the tape sits: gentler still
+TRAVEL_MS = 4  # ms a frame of bending the travel look's packs, once the look at rest is bent
 BEND_MS, FIRST_MS = 8, 8  # ms a frame of bending: a pack step is about 250 ms of it on the Brick, so at 3 the packs fell behind
 
 
@@ -68,8 +72,13 @@ def roll_sizes(progress):
     return math.sqrt(hi - p * (hi - lo)), math.sqrt(lo + p * (hi - lo))
 
 
+class Closing(Exception):
+    """The cassette is closing: what was being made is not wanted."""
+
+
 class Cassette:
-    def __init__(self, art, scale):
+    def __init__(self, art, scale, kept=None):
+        """kept: the folder the see-through shells' bent looks are kept in, or None."""
         self.k = scale
         try:
             self._info = json.loads((art / "shells" / "shells.json").read_bytes())
@@ -80,17 +89,25 @@ class Cassette:
         self._pens = {}
         self._strip_art = None
         self._behind = None  # (deck picture, where the tape's top left is on it): what the holes show
-        self._insides = {}  # shell name: a see-through shell's inside, kept for a shell or two
-        self._making = {}  # shell name: (the thread making its inside, [the inside when made])
-        self._unbent = {}  # shell name: a see-through shell's inside, unbent, used until its bent one is made
+        self._stills = {}  # shell name: a see-through shell's (rest, travel) looks as pictures, from the card or made
+        self._benders = {}  # shell name: the tape on the deck's (rest, travel) looks with their glass, bending on
+        self._making = {}  # shell name: the thread making its looks
+        self._unbent = {}  # shell name: a see-through shell's looks, unbent, used until its bent ones are made
+        self._pictures = {}  # shell name: its (back, veil)
+        self._kept = Kept(kept)
+        self._soft = None  # the soft deck a moving see-through tape is bent over
+        self._premaking = None  # the thread making the looks of shells not wanted yet
+        self.idle = False  # the tape sits on the deck, nothing moving: shells not wanted yet may be made
+        self.moving = False  # a tape is moving or fading: the next tape's loading waits, so as not to cost it frames
         self._packs = {}  # tape name: its pack picture
         self._ahead, self._ahead_key = None, None  # the thread loading the next tape's pictures, and for what
-        self._bodies = {}  # the last see-through shell's shape
-        self.inside = None
+        self._urgent = False  # that load need not wait while a tape moves: the song changed with nothing loaded
+        self._closing = False  # it is closing: the background work stops
+        self.inside = self.travel = None
         self.size = (self._s(NATIVE[0]), self._s(NATIVE[1]))
         load = lambda n: ready(pygame.image.load(str(art / "sideb" / f"{n}.png")))  # noqa: E731
         self._sideb_roll = self._roll_art = load("taperoll")
-        turning = lambda n, size: pygame.transform.smoothscale(ready(pygame.image.load(str(art / "deck" / f"{n}.png"))), (self._s(size),) * 2)  # noqa: E731
+        turning = lambda n, size: smoothscale(ready(pygame.image.load(str(art / "deck" / f"{n}.png"))), (self._s(size),) * 2)  # noqa: E731
         self._parts = {"spool": turning("spool", 120), "sprocket": turning("sprocket", 72), "light": turning("light", 120)}
         self._turned = {}
         self._rolls = {}
@@ -101,7 +118,7 @@ class Cassette:
         full = pygame.Surface(NATIVE, pygame.SRCALPHA)
         full.blit(load("tapeA"), PLATE_AT)
         full.blit(load("tapeBase"), (0, 0))
-        self._original = pygame.transform.smoothscale(full, self.size)
+        self._original = smoothscale(full, self.size)
         self.angle = [0.0, 0.0]
         self.shell = self.sticker = None
         self.use(ORIGINAL)
@@ -128,7 +145,7 @@ class Cassette:
         if window:
             self.windows.append(self._rect(*window))
             self._liner = self._liner_for(spec) if spec else None
-        self.inside = self._inside_for(spec) if spec and spec.get("glass") else None
+        self.inside, self.travel = self._looks_for(spec) if spec and spec.get("glass") else (None, None)
         self.front = self._shell
         self._spun, self._rolls = {}, {}  # not the labels' wear: the same on any shell, and maybe loaded ahead
         self._shown = [None, None, None]
@@ -141,31 +158,46 @@ class Cassette:
             self._spun = {}
             self._shown = [None, None, None]
 
-    def ahead(self, shell, sticker, look_key, year):
+    def ahead(self, shell, sticker, look_key, year, urgent=False):
         """A tape in this shell, with this label, is coming next: load what it needs (the shell, its pack, its
-        label's wear, an unbent inside) in the background now, so that putting it on is quick. On a Brick that is
-        most of the ~0.5 s the deck stood empty between the old tape and the new. One at a time."""
+        label's wear, its looks) in the background now, so that putting it on is quick. On a Brick that is most of
+        the ~0.5 s the deck stood empty between the old tape and the new. One at a time. It waits while a tape moves
+        (it cost the slide its frames), unless urgent: the song has changed and nothing was loaded ahead for it, so
+        the deck would stand empty for it. look_key None: the label is not known yet (the shell only)."""
         key = (shell, sticker, look_key, year)
+        if key == self._ahead_key and urgent:
+            self._urgent = True  # still loading what was guessed ahead: it need not wait any more
         if key == self._ahead_key or (self._ahead is not None and self._ahead.is_alive()):
             return
-        self._ahead_key = key
+        self._ahead_key, self._urgent = key, urgent
         spec = self._specs.get(shell)
-        look = look_for(look_key, stage_for(year, time.localtime().tm_year))
+        look = None if look_key is None else look_for(look_key, stage_for(year, time.localtime().tm_year))
+
+        def wait():
+            while self.moving and not self._urgent and not self._closing:
+                time.sleep(0.02)
+            if self._closing:
+                raise Closing
 
         def load():
             try:
                 if spec:
+                    wait()
                     self._front_of(spec)
+                    wait()
                     self._pack_art(spec)
-                    name = spec["name"]
-                    if spec.get("glass") and name not in self._insides and name not in self._unbent:
-                        self._unbent[name] = self._make_inside(spec, bent=False)
-                if not (spec and spec["label"] == "strip" and sticker == "real"):
+                if look is not None and not (spec and spec["label"] == "strip" and sticker == "real"):
+                    wait()
                     self._layers(look)
+                if spec and spec.get("glass"):
+                    wait()
+                    self._stills_of(spec)
             except Exception:  # loaded again when it goes on, where an error shows
                 pass
 
         self._ahead = threading.Thread(target=load, name=f"ahead {shell}", daemon=True)
+        if spec and spec.get("glass") and spec["name"] not in self._stills and spec["name"] not in self._making:
+            self._making[spec["name"]] = self._ahead
         self._ahead.start()
 
     def _pack_art(self, spec):
@@ -181,89 +213,252 @@ class Cassette:
             folder = self._folder / "shells"
             front = ready(pygame.image.load(str(folder / f"{spec['file']}.jpg")))
             front.blit(ready(pygame.image.load(str(folder / f"{spec['file']}-mask.png"))), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-            self._fronts[spec["name"]] = pygame.transform.smoothscale(front, self.size) if self.k != 1 else front
+            self._fronts[spec["name"]] = smoothscale(front, self.size) if self.k != 1 else front
         return self._fronts[spec["name"]]
 
-    def _inside_for(self, spec):
-        """A see-through shell's inside, bent if one has been made (made once, kept for a shell or two), else unbent
-        for now: bending takes about a second on the Brick, so prepare() makes it in the background once the tape
-        is home, and ripen() puts it in when it is ready."""
+    def _looks_for(self, spec):
+        """A see-through shell's (rest, travel) looks: bent, as they bend on (once it has been home a moment), or as
+        pictures (kept on the card, or made ahead); else unbent for now, and the bent ones put in by ripen()."""
         name = spec["name"]
         self._collect()
-        if name in self._insides:
-            return self._insides[name]
+        made = self._benders.get(name) or self._stills.get(name)
+        if made:
+            return made
+        if name not in self._unbent and self._is_kept(spec):  # not loaded ahead, but on the card: bent at once, and
+            try:  # quicker than making them unbent (on a Brick about 90 ms against 155)
+                return self._stills_of(spec)[0]
+            except Exception:  # unbent for now, and made again in the background, where an error shows
+                pass
         if name not in self._unbent:
-            if len(self._unbent) > 2:
+            if len(self._unbent) > 1:
                 self._unbent.clear()
-            self._unbent[name] = self._make_inside(spec, bent=False)
+            pictures = self._pictures_of(spec)
+            self._unbent[name] = (self._inside(spec, pictures), self._inside(spec, pictures, self._soft_deck()))
         return self._unbent[name]
 
+    def _inside(self, spec, pictures, backdrop=None, glass=None):
+        return Inside(self._folder / "shells", spec, [(self._s(x), self._s(y)) for x, y in REELS], False, backdrop, glass, pictures)
+
+    def _pictures_of(self, spec):
+        """A see-through shell's back and veil, loaded once for both its looks."""
+        name = spec["name"]
+        if name not in self._pictures:
+            if len(self._pictures) > 1:
+                self._pictures.clear()
+            load = lambda n: pygame.image.load(str(self._folder / "shells" / "glass" / n))  # noqa: E731
+            self._pictures[name] = (ready(load(spec["back"]), alpha=False), ready(load(spec["veil"])))
+        return self._pictures[name]
+
+    def _soft_deck(self):
+        if self._soft is None:
+            try:
+                deck = pygame.image.load(str(self._folder / "deck" / "deck.jpg"))
+            except (OSError, pygame.error):
+                deck = None
+            self._soft = ready(soft_deck(deck, DECK_AT, self.size), alpha=False)
+        return self._soft
+
+    def _roll_for(self, spec):
+        pack = self._pack_art(spec)
+        return lambda size: smoothscale(pack, (size, size))
+
+    def _stills_of(self, spec, rest=MAKE_REST, hold=True):
+        """A see-through shell's (rest, travel) looks as pictures, with the packs as a tape starts: kept on the card,
+        or else bent here (in short goes, so the frames go on) and kept. Returns (the pictures, and the looks bent
+        here or None). hold False: only made and kept on the card (a shell not wanted yet)."""
+        name, sizes, art = spec["name"], self._sizes(0.0), self._folder / "shells"
+        if name in self._stills:
+            return self._stills[name], None
+        pictures = [self._kept.load(art, spec, kind, sizes, self.size) for kind in (REST, TRAVEL)]
+        looks = None
+
+        def pause():  # a shell not wanted yet waits while a tape moves or fades, before each step, loading too (on a
+            while not hold and not self.idle and not self._closing:  # new card a load as it moved cost a Brick a
+                time.sleep(0.05)  # 160 ms frame)
+            self._still()
+
+        if None in pictures:
+            pause()
+            glass = make_glass(art, spec)
+            pause()
+            roll, inside_pictures = self._roll_for(spec), self._pictures_of(spec)
+            pause()
+            looks = (self._inside(spec, inside_pictures, None, glass), self._inside(spec, inside_pictures, self._soft_deck(), glass))
+            for inside in looks:
+                pause()
+                inside.packs(sizes, roll)
+                while inside.bake.work(MAKE_MS):
+                    time.sleep(rest)
+                    pause()
+            pause()
+            pictures = [looks[0].view.copy(), cut_out(looks[1])]
+            for kind, picture in zip((REST, TRAVEL), pictures):
+                pause()
+                self._kept.save(art, spec, kind, sizes, picture)
+        stills = (Still(pictures[0], sizes), Still(pictures[1], sizes))
+        if hold:  # this tape's and the next's only (a tape skipped before it went on is let go)
+            wanted = {self.shell, self._ahead_key[0] if self._ahead_key else None, name}
+            self._stills = {**{k: v for k, v in self._stills.items() if k in wanted}, name: stills}
+        return stills, looks
+
+    def _bender(self, spec, stills):
+        """The looks with their glass, starting from their pictures: they bend on as the packs move."""
+        art, roll = self._folder / "shells", self._roll_for(spec)
+        glass, pictures = make_glass(art, spec), self._pictures_of(spec)
+        looks = (self._inside(spec, pictures), self._inside(spec, pictures, self._soft_deck()))
+        for inside, still in zip(looks, stills):
+            inside.restore(still.view, still.sizes, roll)
+            inside.attach(glass)
+        looks[1].cut = looks[1].solid()
+        return looks
+
     def _collect(self):
-        """Keep the insides made in the background, a shell or two of them."""
-        for name, (thread, out) in list(self._making.items()):
-            if not thread.is_alive():
-                self._making.pop(name)
-                if out:
-                    if len(self._insides) > 1:
-                        self._insides = {k: v for k, v in self._insides.items() if v is self.inside}
-                    self._insides[name] = out[0]
+        """Let go of the threads that are done, and of looks not wanted."""
+        self._making = {k: v for k, v in self._making.items() if v.is_alive()}
+        if any(k != self.shell for k in self._benders):  # each look holds about 12 MB as it bends: only this tape's
+            self._benders = {k: v for k, v in self._benders.items() if k == self.shell}
+        if any(k != self.shell or k in self._stills or k in self._benders for k in self._unbent):  # ~14 MB a shell:
+            self._unbent = {k: v for k, v in self._unbent.items()  # only while this tape has nothing better
+                            if k == self.shell and k not in self._stills and k not in self._benders}
 
     def ripen(self):
-        """Put in this shell's bent inside if it has been made since. Returns whether it was: the look then changes."""
-        if self.inside is None or self.inside.glass is not None:
+        """Put in this shell's bent looks if they have been made since. Returns whether the look changed (bent at
+        last); going from its pictures to the same looks bending on changes nothing to see."""
+        if self.inside is None:
             return False
         self._collect()
-        made = self._insides.get(self.shell)
-        if made is None:
+        made = self._benders.get(self.shell) or self._stills.get(self.shell)
+        if made is None or made[0] is self.inside:
             return False
-        self.inside = made
-        self._spun, self._shown = {}, [None, None, None]
-        return True
-
-    def _make_inside(self, spec, bent=True):
-        return Inside(self._folder / "shells", spec, [(self._s(x), self._s(y)) for x, y in REELS], bent)
+        changed = not self.inside.settled
+        self.inside, self.travel = made
+        if changed:
+            self._spun, self._shown = {}, [None, None, None]
+        return changed
 
     def prepare(self, shell, progress=0.0):
-        """The tape is home in this shell: make its bent inside in the background, with the packs as they are at
-        `progress` (most of it is loading pictures, blits and numpy, which let the frames go on). One is made at a
-        time, and one made for a shell that is no longer wanted (the song changed again) is let go, so they do not
-        pile up."""
+        """The tape is home in this shell: make its looks with their glass in the background, if they have not been
+        (most of it is loading pictures, blits and numpy, which let the frames go on). One shell at a time."""
         self._collect()
-        self._making = {k: v for k, v in self._making.items() if k == shell or v[0].is_alive()}
         spec = self._specs.get(shell)
-        if not spec or not spec.get("glass") or shell in self._insides or self._making:
+        waits = self.loading and shell in self._stills  # its pictures look right a while: the next tape first
+        if not spec or not spec.get("glass") or shell in self._benders or self._making or waits:
+            if self.idle and not self._making:
+                self._premake()
             return
-        out = []
-
-        sizes = self._sizes(progress)
 
         def make():
             try:
-                inside = self._make_inside(spec)
-                pack = ready(pygame.image.load(str(self._folder / "shells" / f"pack-{spec['tape']}.png")))
-                inside.packs(sizes, lambda size: pygame.transform.smoothscale(pack, (size, size)))
-                while inside.bake.work(MAKE_MS):  # in short goes, so the reels keep their frames
-                    time.sleep(MAKE_REST)
-                out.append(inside)
+                stills, looks = self._stills_of(spec)
+                looks = looks or self._bender(spec, stills)
+                for inside in looks:  # at the song's place, not its start: a paused tape moves on no frame to get there
+                    inside.packs(self._sizes(progress), self._roll)
+                if shell == self.shell:
+                    self._benders = {shell: looks}
+                heap.trim()  # what the change freed (the old tape's looks, the pictures loaded for this one)
             except Exception:  # made again in the foreground, where an error shows
                 pass
 
-        thread = threading.Thread(target=make, name=f"inside {shell}", daemon=True)
-        self._making[shell] = (thread, out)
+        thread = threading.Thread(target=make, name=f"looks {shell}", daemon=True)
+        self._making[shell] = thread
         thread.start()
+
+    def _premake(self):
+        """While the tape sits, make and keep the looks of the see-through shells not kept yet, one at a time and
+        gently, so that each loads at once later: this tape's and the next's first (on a new card none are kept,
+        and it takes about 40 s on a Brick to make them all). Once a run."""
+        if self._premaking is not None or self._kept.folder is None:
+            return
+
+        def run():
+            art, sizes, tried = self._folder / "shells", self._sizes(0.0), set()
+            while True:
+                spec = self._unkept(art, sizes, tried)
+                if spec is None:
+                    return
+                tried.add(spec["name"])
+                try:
+                    while not self.idle and not self._closing:
+                        time.sleep(0.25)
+                    if self._closing:
+                        return
+                    self._stills_of(spec, IDLE_REST, hold=False)
+                    heap.trim()
+                except Exception:  # made when it is wanted, where an error shows
+                    pass
+
+        self._premaking = threading.Thread(target=run, name="premake", daemon=True)
+        self._premaking.start()
+
+    def _unkept(self, art, sizes, tried):
+        """The next see-through shell whose looks are not kept: this tape's, then the next tape's, then the rest."""
+        first = [self.shell, self._ahead_key[0] if self._ahead_key else None]
+        for name in [*first, *self._specs]:
+            spec = self._specs.get(name)
+            if not spec or not spec.get("glass") or name in tried or name in self._stills or name in self._making:
+                continue
+            kept = self._is_kept(spec, art, sizes)
+            if kept is None:  # a picture it is made of is missing: made when it is wanted, where an error shows
+                tried.add(name)
+            elif not kept:
+                return spec
+        return None
+
+    def _is_kept(self, spec, art=None, sizes=None):
+        """Whether a see-through shell's looks are both kept on the card (None: a picture they are made of is missing)."""
+        if self._kept.folder is None:
+            return False
+        art, sizes = art or self._folder / "shells", sizes or self._sizes(0.0)
+        try:
+            return all(self._kept._path(spec, kind, self._kept._mark(art, spec, kind, sizes, self.size)).exists() for kind in (REST, TRAVEL))
+        except OSError:
+            return None
+
+    def finish(self, progress):
+        """Bend a see-through shell's looks now, all of them, with the packs at progress (for pictures made on the PC)."""
+        if self.inside is None:
+            return
+        if self.inside.bake is None:
+            spec = self._specs[self.shell]
+            stills, looks = self._stills_of(spec)
+            self.inside, self.travel = self._benders[self.shell] = looks or self._bender(spec, stills)
+        for inside in (self.inside, self.travel):
+            inside.packs(self._sizes(progress), self._roll)
+            inside.bake.finish()
+        self._spun, self._shown = {}, [None, None, None]
+
+    def _still(self):
+        """Wait while a tape moves or fades (work in the background costs it frames on a Brick)."""
+        while self.moving and not self._closing:
+            time.sleep(0.02)
+        if self._closing:
+            raise Closing
+
+    def close(self, wait=1.0):
+        """Stop the work in the background and wait for it (a little): pictures made as the screen goes could crash."""
+        self._closing = True
+        end = time.monotonic() + wait
+        for thread in [self._ahead, self._premaking, *self._making.values()]:
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(max(0.0, end - time.monotonic()))
+
+    @property
+    def loading(self):
+        """The next tape's pictures are being loaded in the background."""
+        return self._ahead is not None and self._ahead.is_alive()
 
     @property
     def making(self):
-        """An inside is being made in the background."""
-        return any(thread.is_alive() for thread, _ in self._making.values())
+        """Looks are being made in the background."""
+        return any(thread.is_alive() for thread in self._making.values())
 
     @property
     def bending(self):
-        """A see-through shell's inside is still being bent."""
-        return bool(self.inside and self.inside.bake and self.inside.bake.busy)
+        """A see-through shell's looks are still being bent."""
+        return any(i is not None and i.bake is not None and i.bake.busy for i in (self.inside, self.travel))
 
     def bend(self, ms):
-        """Bend some of a see-through shell's inside while the tape is not on view at rest (the slide, the lists)."""
+        """Bend some of a see-through shell's look at rest while the tape is not on view at rest (the slide, the lists)."""
         if self.inside:
             for place in self.inside.work(ms):  # shown next time the tape is drawn whole
                 self._stale(place)
@@ -300,7 +495,7 @@ class Cassette:
             out = []
             for name in ("shape", "wear", "under"):
                 img = ready(pygame.image.load(str(self._folder / "labels" / f"{name}{stage}{n}.png")))
-                img = pygame.transform.smoothscale(img, self.face)
+                img = smoothscale(img, self.face)
                 out.append(pygame.transform.flip(img, flip, False) if flip else img)
             self._labels[look] = out
         return self._labels[look]
@@ -368,8 +563,8 @@ class Cassette:
         paper = pygame.transform.rotozoom(paper, -0.6, 1)
         x0, y0, x1, y1 = self._info["low_strip" if self._spec.get("strip") == "low" else "strip"]
         if self.k != 1:
-            paper = pygame.transform.smoothscale(paper, (self._s(paper.get_width()), self._s(paper.get_height())))
-            shade = pygame.transform.smoothscale(shade, (self._s(shade.get_width()), self._s(shade.get_height())))
+            paper = smoothscale(paper, (self._s(paper.get_width()), self._s(paper.get_height())))
+            shade = smoothscale(shade, (self._s(shade.get_width()), self._s(shade.get_height())))
         centre = (self._s((x0 + x1) / 2), self._s((y0 + y1) / 2))
         front.blit(shade, shade.get_rect(center=(centre[0] + 2, centre[1] + 3)))
         front.blit(paper, paper.get_rect(center=centre))
@@ -447,6 +642,10 @@ class Cassette:
                 screen.blit(self.front, place.move(at), place)
                 out.append(place.move(at))
                 self._stale(place)
+            if self.travel is not None:  # the travel look's packs too, once the look at rest is done: it goes out in it
+                self.travel.packs(self._sizes(progress), self._roll)
+                if not (self.inside.bake and self.inside.bake.busy):
+                    self.travel.work(TRAVEL_MS)
         for i in (0, 1):
             frame = self._frame(i)
             if self._shown[i] != frame:
@@ -495,15 +694,20 @@ class Cassette:
         return int(self.angle[i] * FRAMES / 360) % FRAMES
 
     def whole(self, progress):
-        """The tape by itself, as it moves, with holes where the sprockets go. A see-through one is not bent: its
-        veil lets the deck show through from where the tape is at each moment, as the deck stays put and the tape
-        moves (bent, the deck at rest went with it). The bent look fades in once it is home."""
+        """The tape by itself, as it moves, with holes where the sprockets go. A see-through one is in its travel
+        look: bent over a soft, dark deck, so nothing sharp of the deck seems to go with it (bent over the deck at
+        rest, its mechanism did). It fades from and into its look at rest on the deck."""
         out = pygame.Surface(self.size, pygame.SRCALPHA)
         if self.inside:
-            out.fill((0, 0, 0, 0))
-            out.blit(self.inside.veil, (0, 0))
-            self.inside.draw_packs(out, self._sizes(progress), self._roll, self.inside.veil)
-            out.blit(self._body(), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)  # nothing past the shell's edge
+            self.travel.packs(self._sizes(progress), self._roll)
+            if isinstance(self.travel, Still):
+                out.blit(self.travel.view, (0, 0), special_flags=pygame.BLEND_RGBA_MAX)  # cut out already: a copy
+            else:
+                out.fill((0, 0, 0, 0))
+                out.blit(self.travel.view, (0, 0))
+                if self.travel.cut is None:
+                    self.travel.cut = self.travel.solid()
+                out.blit(self.travel.cut, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)  # its holes, and nothing past its edge
         for i, (cx, cy) in enumerate(REELS):
             spool = self._wheel("spool", self._frame(i))
             out.blit(spool, spool.get_rect(center=(self._s(cx), self._s(cy))))
@@ -511,13 +715,6 @@ class Cassette:
         if len(self.windows) > 2:
             out.blit(self._tape(*(self._step(r) for r in roll_sizes(progress))), self.windows[2])
         return out
-
-    def _body(self):
-        """The shell's shape, opaque white, as alpha to cut its inside to."""
-        if self._bodies.get("shell") != self.shell:
-            body = pygame.mask.from_surface(self._shell, 1).to_surface(setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0))
-            self._bodies = {"shell": self.shell, "body": body}
-        return self._bodies["body"]
 
     def sprockets(self, seek=0):
         """The deck's two sprockets as (picture, where on the tape they go), turned `seek` degrees out of line."""
@@ -548,5 +745,5 @@ class Cassette:
         if size not in self._rolls:
             if len(self._rolls) > 12:
                 self._rolls.clear()
-            self._rolls[size] = pygame.transform.smoothscale(self._roll_art, (size, size))
+            self._rolls[size] = smoothscale(self._roll_art, (size, size))
         return self._rolls[size]

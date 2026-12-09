@@ -30,6 +30,7 @@ from __future__ import annotations
 import pygame
 
 from .. import areas
+from ..smooth import smoothscale
 from .base import DIMMER_TOP, NEEDS, READABLE, ROLES, Look, Preset, blend_fill, contrast
 
 PITCH = 5  # screen px per dot
@@ -100,7 +101,7 @@ def backlight(w: int, h: int) -> pygame.Surface:
             dx, dy = (x + 0.5) / sw * 2 - 1, (y + 0.5) / sh * 2 - 1
             v = round(255 * (BACKLIGHT_MID - BACKLIGHT_EDGE * (dx * dx + dy * dy)) / BACKLIGHT_MID)
             small.set_at((x, y), (v, v, v))
-    return pygame.transform.smoothscale(small, (w, h))
+    return smoothscale(small, (w, h))
 
 
 _MASKS: dict = {}

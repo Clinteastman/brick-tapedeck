@@ -19,6 +19,7 @@ from brick_ui.settings import Settings  # noqa: E402
 from tapedeck.app import App  # noqa: E402
 from tapedeck.client import Client  # noqa: E402
 from tapedeck.config import Config, State  # noqa: E402
+from tapedeck import heap  # noqa: E402
 from tapedeck.extras import Extras  # noqa: E402
 from tapedeck.inputs import Inputs  # noqa: E402
 from tapedeck.leds import Leds  # noqa: E402
@@ -39,7 +40,14 @@ def main():
     parser.add_argument("--play", action="store_true", help="with --fake, start with music playing")
     parser.add_argument("--look", help="with --fake, start in this look (plain, vfd, dotmatrix), for speed checks")
     parser.add_argument("--tape", help="with --fake, draw the tape this way (real, dots, icon)")
+    parser.add_argument("--premake", action="store_true",
+                        help="make and keep the see-through shells' looks, then stop (for an install, with it closed)")
     opts = parser.parse_args()
+    heap.tame()  # before the threads start
+    if opts.premake:
+        from tapedeck import warm
+
+        sys.exit(warm.premake(HERE / "art", HERE / "cache"))  # next to state.json, where the app keeps them
 
     config, fake, temp = Config(HERE), None, None
     token, folder = config.token(), HERE
@@ -72,7 +80,7 @@ def main():
     state = State(folder)
     link = None if opts.fake else Link(HERE, config, state.get("server_id") or "")
     clock, began, frames, worst, busy = pygame.time.Clock(), time.monotonic(), 0, 0.0, 0.0
-    shown = app = None
+    shown = app = ui = None
     lights_back = True
     try:
         display = None if opts.fake else settings.Settings("tapedeck")  # LOOK, COLOUR, DIMMER shared by the apps
@@ -141,6 +149,8 @@ def main():
         client.stop()
         if fake:
             fake.stop()
+        if ui:
+            ui.cassette.close()  # its pictures made in the background, before the screen goes
         screen.close()  # its textures before pygame goes
         pygame.quit()
         if temp:

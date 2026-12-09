@@ -15,6 +15,24 @@ def test_a_tape_that_is_in_is_just_where_the_screen_has_it():
     assert (round(top), round(bottom)) == (AT[1], AT[1] + SIZE[1]) and size == 1
 
 
+def test_as_it_sits_the_tape_is_drawn_whole_just_where_the_screen_has_it():
+    """In 146 strips it cost a Brick about 40 ms, the first frame of a fade before it comes out."""
+    pygame.display.init()
+    tape = pygame.Surface(SIZE)
+    tape.fill((200, 40, 40))
+    e = Eject.__new__(Eject)
+    e._tape = tape
+    screen = pygame.Surface((eject.W, eject.H), pygame.SRCALPHA)  # clear, so where the tape went shows
+    calls = []
+    real = pygame.transform.scale
+    pygame.transform.scale = lambda *a: calls.append(1) or real(*a)
+    try:
+        e._draw(screen, 0.0, 0.0, 0.0)
+    finally:
+        pygame.transform.scale = real
+    assert not calls and screen.get_bounding_rect() == pygame.Rect(AT, SIZE)
+
+
 def test_tipping_brings_the_top_towards_you_and_leaves_the_bottom_where_it_is():
     assert place(0, 1) == place(0, 0)
     assert place(SIZE[1], 1)[1] > place(SIZE[1] / 2, 1)[1] > 1
@@ -497,4 +515,4 @@ def test_the_new_tape_starts_loading_as_the_old_one_goes_out(rig, ui, monkeypatc
     monkeypatch.setattr(ui.cassette, "ahead", lambda *a: asked.append(a))
     new_song(rig, ui)
     n = rig.app.deck.now()
-    assert ui.eject.kind == OUT and asked[-1][2:] == (n.album or n.title, n.year)
+    assert ui.eject.kind == OUT and asked[-1][2:] == (n.album or n.title, n.year, True)  # urgent: it loads as it goes out

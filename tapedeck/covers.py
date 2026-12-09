@@ -10,7 +10,7 @@ import pygame
 
 from .client import split_base
 from .leds import main_colour
-from .pixels import ready
+from .pixels import ready, smoothscale
 
 KEEP = 12
 LIMIT = 4 * 1024 * 1024
@@ -20,7 +20,7 @@ def fill(picture, size):
     """Scale a picture to cover `size` and cut off what hangs over, keeping the middle."""
     w, h = picture.get_size()
     k = max(size[0] / w, size[1] / h)
-    big = pygame.transform.smoothscale(picture, (max(size[0], round(w * k)), max(size[1], round(h * k))))
+    big = smoothscale(picture, (max(size[0], round(w * k)), max(size[1], round(h * k))))
     area = pygame.Rect((0, 0), size)
     area.center = big.get_rect().center
     return big.subsurface(area).copy()
@@ -28,7 +28,7 @@ def fill(picture, size):
 
 def strongest(picture):
     """The picture's main colour, or None for a grey one."""
-    small = pygame.transform.smoothscale(ready(picture), (48, 48))
+    small = smoothscale(ready(picture), (48, 48))
     return main_colour([small.get_at((x, y))[:3] for x in range(48) for y in range(48)])
 
 

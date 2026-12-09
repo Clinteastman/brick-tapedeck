@@ -48,6 +48,7 @@ def spring(x):
 def stance(kind, seconds):
     """(how tipped, how far lifted, how hard pressed), or None when it is over."""
     if kind == OUT:
+        seconds = max(0.0, seconds)  # waiting to start: as it sits
         if seconds < POP:
             k = spring(seconds / POP)
             return k, SPRUNG * k, 0.0
@@ -109,6 +110,10 @@ class Eject:
             self.kind, self._began, self._speed = kind, now, speed
             self._front, self._tape = tape or (None, self._tape)
 
+    def waiting(self, now):
+        """Started, to begin later (after a fade): as it sits until then."""
+        return self.kind is not None and now < self._began
+
     def stop(self):
         self.kind = self._tape = self._front = None
 
@@ -148,6 +153,9 @@ class Eject:
             self._push(screen, pressed)
             return
         w, h = SIZE
+        if not tipped and not lifted:  # as it sits: flat, so whole (not in 146 strips, which cost a Brick 40 ms)
+            screen.blit(self._tape, ((W - w) // 2, round(place(h, 0.0)[0])))
+            return
         for v in range(0, h, BAND):
             up = h - v + lifted
             top, size = place(up, tipped)

@@ -150,6 +150,7 @@ def gpu(rig):
     pygame.font.init()
     screen = Screen.open(mode="gpu", fullscreen=False, title="test")
     pixels.FRAME = screen.surface
+    made = None
     try:
         rig.play("den", "library://album/album0")
         made = UI(rig.app, screen.surface, ART, look=rig.app.look)
@@ -157,6 +158,8 @@ def gpu(rig):
         made.show(screen)
         yield made, screen
     finally:
+        if made is not None:
+            made.cassette.close()  # its pictures made in the background, before the screen goes
         pixels.FRAME = None
         screen.close()
         pygame.display.quit()
