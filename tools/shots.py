@@ -22,9 +22,9 @@ from tapedeck.ui import H, UI, W  # noqa: E402
 
 
 class Session:
-    def __init__(self, out, token=TOKEN, player="den"):
+    def __init__(self, out, token=TOKEN, player="den", speed=10):
         self.out = out
-        self.server = FakeMA(speed=10).start()
+        self.server = FakeMA(speed=speed).start()  # its clock keeps the speed it starts with
         self.temp = tempfile.TemporaryDirectory()
         state = State(self.temp.name)
         if player:
