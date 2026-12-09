@@ -23,7 +23,6 @@ Version 1.1 (see art/fonts/OFL.txt).
 
 The key sounds in art/sounds are recordings from Freesound under CC0 1.0; their makers
 and sources are in art/sounds/CREDITS.md. tools/make_sounds.py cut them to size.
-The album cover seen in docs/demo.webp belongs to its owner.
 The code, screen layout and everything else here are original to Tape Deck and
 under the MIT licence (see LICENSE).
 The brick_ui folder is a pinned copy of brick-ui, the shared UI for our Brick apps

@@ -19,9 +19,9 @@ speakers in them are made up.
 - **Player:** the Brick can be a speaker itself, through headphones or a USB-C sound card in the
   top port. Unplug the sound card and the sound goes back to the Brick.
 - **16 tape shells**, 8 solid and 8 see-through, picked from a grid of pictures. Or Random: each
-  song gets a shell of its own. See-through shells show the whole tape inside, bent by the plastic.
+  song gets a tape of its own. See-through shells show the whole tape inside, bent by the plastic.
 - **Real deck key sounds:** a clunk for play and pause, a whirr while you wind, and the tape
-  popping out and clicking home. They play on the Brick, with their own volume.
+  popping out and clicking home (with Moving tape on). They play on the Brick, with their own volume.
 - **Three screen looks** shared with our other Brick apps: plain, an 80s hi-fi VFD and a blue
   dot-matrix, each with its own colours and a dimmer.
 - **Worn labels:** the older the music, the tattier the label.
@@ -127,8 +127,9 @@ app started with) and **Random**.
 
 ![All 16 tape shells](docs/shells.webp)
 
-**Random** is how it comes. Each song gets a shell of its own, and the same song always gets
-the same one. The next song's tape is made ready while this one plays, so it goes in at once.
+**Random** is how it comes. Each song gets one of the 17 tapes (the 16 shells and Original), and
+the same song nearly always gets the same one. The next song's tape is made ready while this one
+plays, so it goes in at once.
 
 ### Solid and see-through
 
@@ -143,8 +144,8 @@ thick plastic.
 **STICKER** says what goes on the tape:
 
 - **Artwork:** your album art as a big label, on every shell.
-- **Real label:** each shell as it came. Most of the see-through shells, and Black strip, have only
-  a paper strip, and the song is written on it by hand.
+- **Real label:** the shells that came with only a paper strip (Black strip and most of the
+  see-through ones) get the song written on it by hand. The others keep your artwork.
 
 ![The same clear shell with the Artwork sticker and with its real label](docs/stickers.webp)
 
@@ -159,8 +160,15 @@ small icon with the cover beside it.
 
 ### Moving tape
 
-With **Moving tape** on, a new song pops the old tape up and slides it out, then lays the new
-one in and presses it home. With it off, the label just changes.
+With **Moving tape** on and the tape drawn **Real**, a new song pops the old tape up and slides it
+out, then lays the new one in and presses it home. With it off, or with the tape in dots or as an
+icon, the label just changes.
+
+### See-through shells are made on the Brick
+
+The bent look of each see-through shell is made the first time it is needed and kept in `cache/`,
+so later it is instant. On a Brick that takes about a minute for all of them. A see-through tape
+that goes in before its look is ready shows unbent for that song.
 
 ### Every shell
 
@@ -182,7 +190,7 @@ one in and presses it home. With it off, the label just changes.
 
 ## The lists
 
-Press **B** on Now playing for the lists. **L** and **R** (or left and right) change tab:
+Press **B** (Tapes) on Now playing for the lists. **L** and **R** (or left and right) change tab:
 Recent, Playlists, Radio, Albums, Artists, Sources and Queue. **A** opens or plays, **B** goes back.
 
 | Recent | Radio | An album |
@@ -197,7 +205,7 @@ Recent, Playlists, Radio, Albums, Artists, Sources and Queue. **A** opens or pla
 - **SELECT** opens the menu for the row you are on: play now, play next, add to the end, like,
   and refresh the list. On the Playlists, Radio, Albums and Artists tabs it can sort the list too:
   A to Z, by artist, newest, oldest, recently played, most played or recently added. Each tab keeps
-  its own order.
+  its own order. An artist's page sorts too: popular, newest albums, oldest albums or A to Z.
 - **Sources** lets you go through each music service's own folders, such as radio directories.
 
 ## Search
@@ -209,10 +217,11 @@ service is searched at once.
 |---|---|
 | ![The search keyboard](docs/search.png) | ![Search results](docs/results.png) |
 
-- **A** types the letter, **L** deletes, **R** adds a space, **B** deletes or goes back.
+- **A** types the letter, **L** deletes, **R** adds a space, **B** deletes or goes back, **Y** closes
+  the keyboard. The keys on the screen also have Space, Delete, Clear and Search.
 - With **Search by voice** from Extras, press **SELECT** and speak.
 - In the results, **left** and **right** jump down the list, **Y** starts a new search, and
-  **SELECT** opens the menu (with "Find playlists on Spotify too").
+  **SELECT** opens the menu (which can also offer "Find playlists on Spotify too").
 
 ## Speakers
 
@@ -275,7 +284,7 @@ Shuffle, Repeat and Keep playing belong to the speaker's queue in Music Assistan
 | TAPE | Real, made of dots, or an icon and the cover |
 | SHELL | Opens **Pick a tape**: a grid of pictures. Random first, then Original and the 16 shells. The title says which is in use. D-pad moves, **A** picks, **B** goes back |
 | STICKER | Artwork on every shell, or each shell's own real label |
-| Moving tape | On: the old tape comes out and the new one goes in. Off: the label just changes |
+| Moving tape | On: the old tape comes out and the new one goes in (with the tape drawn Real). Off: the label just changes |
 
 ### Screen
 
@@ -288,7 +297,7 @@ Shuffle, Repeat and Keep playing belong to the speaker's queue in Music Assistan
 | DIMMER | 1 to 4. 4 is brightest; lower saves battery |
 | MESH | VFD only: the mesh over the light, Bold or Fine |
 | This app only | On: a look just for Tape Deck. Off: the look shared with our other Brick apps |
-| Screen off | After 30 seconds, 1 minute, 5 minutes or never, while it plays and no button is pressed. Any button brings it back |
+| Screen off | After 30 seconds, 1 minute, 5 minutes or never, while This Brick plays and no button is pressed. Any button brings it back. With music on another speaker, KNULLI's own sleep is in charge |
 | LEDs | Lit like the artwork, or left to KNULLI |
 
 ### Server and Extras
@@ -320,7 +329,8 @@ Pressing the keys sounds like a real deck:
 
 - a clunk for play, and another for pause;
 - a whirr for as long as you wind;
-- the old tape popping out and the new one clicking home when the song changes.
+- the old tape popping out and the new one clicking home when the song changes (with Moving tape on
+  and the tape drawn Real).
 
 These sounds belong to the deck, not the speakers. They always play on the Brick itself, at
 their own volume (Options, Music, Key volume), even when the music is on another speaker, and
@@ -333,16 +343,16 @@ Freesound (`art/sounds/CREDITS.md`).
 | Button | Now playing | Lists, search, speakers | Options |
 |---|---|---|---|
 | A | Play or pause | Open or play | Open, or change a row |
-| B | The lists | Back | Back |
-| X | Speakers | Speakers | Speakers |
-| Y | Search | Search; on Speakers, move the music there | |
-| L, R | Last song, next song | Change tab | |
+| B | The lists (Tapes) | Back | Back |
+| X | Speakers | Speakers; on Speakers, back | Speakers |
+| Y | Search | Search; on Speakers, move the music there; while typing, close the keyboard | |
+| L, R | Last song, next song | Change tab; while typing, delete and space | |
 | L2, R2 | Volume | Volume | Volume |
 | Up, down | Volume | Move | Move |
 | Left, right | Wind 10 seconds | Change tab, or jump in search results | Change a row |
-| SELECT | Mute | Menu, or speak on the search screen | |
+| SELECT | Mute | Menu, or speak on the search screen; on Speakers, turn This Brick off | |
 | Logo (left of the bottom three) | Like a Spotify song | | |
-| START | Options | Now playing (while typing a search: search) | Now playing |
+| START | Options | Now playing (while typing: search; on Speakers: nothing) | Now playing; in a section, back to Options |
 | START+SELECT | Quit | Quit | Quit |
 
 ## Away from home
@@ -379,6 +389,16 @@ Python 3.12 and pygame 2.5. Run it on a computer with a pretend server:
 ```sh
 python main.py --fake --play
 ```
+
+Other flags: `--window` runs in a window, `--look plain|vfd|dotmatrix` and `--tape real|dots|icon`
+start that way (with `--fake`), `--seconds N` stops after N seconds.
+
+```sh
+python main.py --premake
+```
+
+`--premake` makes the see-through shells' bent looks into `cache/` with no screen, then stops, so the
+first run is fast. Run it with Tape Deck closed.
 
 Keys: arrows, Enter is A, Backspace is B, X, Y, Q and E are L and R, minus and equals are
 volume, Space is START, Tab is SELECT, L is the logo button, Esc quits.
